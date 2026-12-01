@@ -731,7 +731,9 @@ def test_generic_equilibrium_accepts_clockwise_full_weber_arrays(
         psi_ax=float(loaded.geometry.attrs["psi_ax"]),
         phiclockwise=True,
         flux_normalization="Wb",
+        cocos=12,
     )
+    assert generic.cocos_internal == 12
     assert generic.phiclockwise is True
     assert generic.flux_normalization == "Wb"
     assert generic.fluxdata["psipol"].attrs["units"] == "Wb"
@@ -771,6 +773,93 @@ def test_eqdsk_class_does_not_forward_clockwise_input_after_conversion(
         )
 
     assert forwarded["phiclockwise"] is False
+
+
+def test_eqdsk_coordinates_reconstruct_bphi_from_fpol(monkeypatch, tmp_path):
+    eq = _make_fake_eq_instance(monkeypatch, tmp_path)
+    forwarded = {}
+
+    class _CoordinateCallCaptured(Exception):
+        pass
+
+    def _capture_coordinate_call(**kwargs):
+        forwarded.update(kwargs)
+        raise _CoordinateCallCaptured
+
+    monkeypatch.setattr(
+        equilibrium_mod,
+        "compute_magnetic_coordinates",
+        _capture_coordinate_call,
+    )
+    with pytest.raises(_CoordinateCallCaptured):
+        eq.compute_coordinates(
+            lpsi=8,
+            ltheta=16,
+            dr_hr=0.05,
+            dz_hz=0.05,
+        )
+
+    psi = np.asarray(forwarded["psi_field"], dtype=float)
+    radial = np.asarray(forwarded["Rgrid"], dtype=float)
+    psi_axis = float(eq.geometry.attrs["psi_ax"])
+    psi_boundary = float(eq.geometry.attrs["psi_bdy"])
+    rhopol = np.sqrt(
+        np.clip((psi - psi_axis) / (psi_boundary - psi_axis), 0.0, 1.0)
+    )
+    expected_F = np.interp(
+        rhopol.ravel(),
+        np.asarray(eq.fpol.rhop, dtype=float),
+        np.asarray(eq.fpol, dtype=float),
+    ).reshape(rhopol.shape)
+    np.testing.assert_allclose(
+        radial[:, None] * np.asarray(forwarded["bphi"], dtype=float),
+        expected_F,
+        rtol=2.0e-14,
+        atol=2.0e-14,
+    )
+
+    source_arrays = eq._coordinate_checkpoint_source_arrays()  # noqa: SLF001
+    np.testing.assert_array_equal(source_arrays["fpol"], eq.fpol)
+    np.testing.assert_array_equal(
+        source_arrays["fpol_coordinate"],
+        eq.fpol.rhop,
+    )
+
+
+def test_coordinates_fall_back_to_bphi_without_fpol(monkeypatch, tmp_path):
+    eq = _make_fake_eq_instance(monkeypatch, tmp_path)
+    eq._profiles = eq._profiles.drop_vars("fpol")  # noqa: SLF001
+    forwarded = {}
+
+    class _CoordinateCallCaptured(Exception):
+        pass
+
+    def _capture_coordinate_call(**kwargs):
+        forwarded.update(kwargs)
+        raise _CoordinateCallCaptured
+
+    monkeypatch.setattr(
+        equilibrium_mod,
+        "compute_magnetic_coordinates",
+        _capture_coordinate_call,
+    )
+    with pytest.raises(_CoordinateCallCaptured):
+        eq.compute_coordinates(
+            lpsi=8,
+            ltheta=16,
+            dr_hr=0.05,
+            dz_hz=0.05,
+        )
+
+    expected = eq.field.Bphi.interp(
+        R=forwarded["Rgrid"],
+        z=forwarded["zgrid"],
+        method="cubic",
+    )
+    np.testing.assert_allclose(forwarded["bphi"], expected)
+    source_arrays = eq._coordinate_checkpoint_source_arrays()  # noqa: SLF001
+    assert "fpol" not in source_arrays
+    assert "fpol_coordinate" not in source_arrays
 
 
 def test_eqdsk_class_supports_clockwise_full_weber_internal_cocos(
@@ -1191,6 +1280,12 @@ def test_coordinate_checkpoint_bypasses_surface_reconstruction(
     assert kernel_calls == 2
     assert first_builder_calls == 2
     assert first_builder_kwargs["build_metric_cache"] is False
+    assert (
+        first_builder_kwargs["construction_diagnostics"][
+            "toroidal_field_source"
+        ]
+        == "fpol(psi)/R"
+    )
     assert forwarded["n_theta_geom"] == 512
     assert first._coordinate_checkpoint["status"] == "written"
     cached = first_eq.compute_coordinates(
@@ -1593,7 +1688,7 @@ def test_compute_coordinates_keeps_descending_physical_flux_spline_sorted(
 def test_compute_curvature_vector_toroidal_field_limit(monkeypatch, tmp_path):
     eq = _make_fake_eq_instance(monkeypatch, tmp_path)
 
-    curvature = eq.make_curvature(use_numba=False)
+    curvature = eq.make_curvature()
 
     expected_kappa_r = -1.0 / eq.Rgrid.values[:, None]
     assert np.allclose(curvature["kappa_R"].values, expected_kappa_r, rtol=1.0e-7, atol=1.0e-9)
@@ -1605,20 +1700,9 @@ def test_compute_curvature_vector_toroidal_field_limit(monkeypatch, tmp_path):
     assert hasattr(eq, "curvaturedata")
 
 
-def test_compute_curvature_vector_numba_matches_findiff(monkeypatch, tmp_path):
-    eq = _make_fake_eq_instance(monkeypatch, tmp_path)
-
-    reference = eq.compute_curvature_vector(use_numba=False, cache=False)
-    numba_out = eq.compute_curvature_vector(use_numba=True, cache=False)
-
-    assert np.allclose(numba_out["kappa_R"].values, reference["kappa_R"].values, atol=1.0e-9)
-    assert np.allclose(numba_out["kappa_phi"].values, reference["kappa_phi"].values, atol=1.0e-9)
-    assert np.allclose(numba_out["kappa_z"].values, reference["kappa_z"].values, atol=1.0e-9)
-
-
 def test_curvature_variables_are_resolvable_for_plotting(monkeypatch, tmp_path):
     eq = _make_fake_eq_instance(monkeypatch, tmp_path)
-    eq.make_curvature(use_numba=False)
+    eq.make_curvature()
 
     resolved = eq._resolve_plot_variable("curvature.kappa_R")  # noqa: SLF001 - resolver regression coverage
     assert resolved is not None
