@@ -1012,6 +1012,11 @@ class equilibrium:
     components, flux surfaces, and provides methods to compute magnetic
     coordinates for various coordinate systems.
 
+    The arrays are stored exactly as supplied and ``cocos`` only declares
+    their convention; this class never converts between conventions.
+    Loaders such as ``EQDSK`` convert their source once and pass the result
+    with the target ``cocos``.
+
     Parameters
     ----------
     rgrid : np.ndarray
@@ -1036,14 +1041,20 @@ class equilibrium:
         Poloidal flux at magnetic axis
     phiclockwise : bool, optional
         Orientation of arrays supplied directly to this generic constructor.
-        Default is False, the canonical internal COCOS-1 orientation.
+        Derived from ``cocos`` when omitted; must agree with it otherwise.
     flux_normalization : {"Wb", "Wb/rad"}, optional
-        Poloidal-flux normalization of the supplied arrays. Default is
-        ``"Wb/rad"``.
+        Poloidal-flux normalization of the supplied arrays. Derived from
+        ``cocos`` when omitted; must agree with it otherwise.
     R_boundary, z_boundary : np.ndarray, optional
         Paired coordinates of a supplied plasma boundary. When both are
         provided they define the LCFS used by the equilibrium; otherwise the
         LCFS is reconstructed from the ``rhopol=1`` contour.
+    cocos : int, optional
+        COCOS convention of the supplied arrays. Default is 1.
+    profiles : mapping of str to np.ndarray, optional
+        1-D flux-function profiles, any of ``fpol``, ``pres``, ``ffprime``,
+        ``pprime`` and ``q``, sampled on a uniform poloidal-flux grid from
+        the magnetic axis to the boundary (the g-EQDSK layout).
 
     Attributes
     ----------
@@ -1080,10 +1091,12 @@ class equilibrium:
         zaxis: float,
         psi_edge: float,
         psi_ax: float,
-        phiclockwise: bool = False,
-        flux_normalization: Literal["Wb", "Wb/rad"] = "Wb/rad",
+        phiclockwise: Optional[bool] = None,
+        flux_normalization: Optional[Literal["Wb", "Wb/rad"]] = None,
         R_boundary: Optional[np.ndarray] = None,
         z_boundary: Optional[np.ndarray] = None,
+        cocos: int = 1,
+        profiles: Optional[Mapping[str, np.ndarray]] = None,
     ) -> None:
         """
         Initialize a generic equilibrium.
@@ -1111,16 +1124,22 @@ class equilibrium:
         psi_ax : float
             Poloidal flux at magnetic axis
         phiclockwise : bool, optional
-            Toroidal-angle orientation of the supplied arrays. Default is
-            False.
+            Toroidal-angle orientation of the supplied arrays. Derived from
+            ``cocos`` when omitted; must agree with it otherwise.
         flux_normalization : {"Wb", "Wb/rad"}, optional
-            Poloidal-flux normalization of the supplied arrays. Default is
-            ``"Wb/rad"``.
+            Poloidal-flux normalization of the supplied arrays. Derived from
+            ``cocos`` when omitted; must agree with it otherwise.
         R_boundary, z_boundary : np.ndarray, optional
             Paired coordinates of a supplied plasma boundary. Both arrays
             must be finite, one-dimensional, have the same length, and span
             the magnetic axis in both coordinate ranges. If omitted, the
             boundary is reconstructed from the ``rhopol=1`` contour.
+        cocos : int, optional
+            COCOS convention of the supplied arrays. Default is 1.
+        profiles : mapping of str to np.ndarray, optional
+            1-D flux-function profiles, any of ``fpol``, ``pres``,
+            ``ffprime``, ``pprime`` and ``q``, sampled on a uniform
+            poloidal-flux grid from the magnetic axis to the boundary.
 
         Raises
         ------
@@ -1129,13 +1148,32 @@ class equilibrium:
         """
         rgrid = np.atleast_1d(rgrid)
         zgrid = np.atleast_1d(zgrid)
-        if not isinstance(phiclockwise, (bool, np.bool_)):
+
+        # The COCOS number fixes the toroidal orientation and the flux
+        # normalization; explicit values must agree with it. Imported here
+        # because pycocos.io imports this module.
+        from ..io.cocos import cocos as get_cocos
+        descriptor = get_cocos(cocos)
+        if phiclockwise is None:
+            phiclockwise = descriptor.phiclockwise
+        elif not isinstance(phiclockwise, (bool, np.bool_)):
             raise TypeError("phiclockwise must be a boolean.")
-        if flux_normalization not in ("Wb", "Wb/rad"):
+        elif bool(phiclockwise) != descriptor.phiclockwise:
+            raise ValueError(f"COCOS {descriptor.cocos} requires phiclockwise="
+                             f"{descriptor.phiclockwise}, got {phiclockwise}.")
+        if flux_normalization is None:
+            flux_normalization = descriptor.flux_normalization
+        elif flux_normalization not in ("Wb", "Wb/rad"):
             raise ValueError("flux_normalization must be either 'Wb' or 'Wb/rad'")
+        elif flux_normalization != descriptor.flux_normalization:
+            raise ValueError(f"COCOS {descriptor.cocos} requires flux_normalization="
+                             f"'{descriptor.flux_normalization}', got '{flux_normalization}'.")
 
         self.phiclockwise = bool(phiclockwise)
         self.flux_normalization = flux_normalization
+        self._cocos_internal = descriptor.cocos
+        self._phiclockwise_internal = self.phiclockwise
+        self._flux_normalization_internal = self.flux_normalization
         
         # Store axis values for later use in _build_structured_data
         self._Raxis_init = Raxis
@@ -1426,6 +1464,79 @@ class equilibrium:
                 continue
             self.add_var(ivar, self.Jdata[ivar])
 
+        # 1-D flux-function profiles, when supplied.
+        if profiles is not None:
+            self._populate_profiles(profiles)
+
+        # Keep gs_profs for backward compatibility (alias to _profiles)
+        self.gs_profs = self._profiles
+
+        # Add profile variables to the plotting registry.
+        for var_name in self._profiles.data_vars:
+            if var_name not in ['psi', 'rho']:  # Skip coordinate arrays
+                self.add_var(var_name, self._profiles[var_name])
+
+    def _populate_profiles(self, profiles: Mapping[str, np.ndarray]) -> None:
+        """
+        Populate the profiles dataset from 1-D flux-function profiles.
+
+        Each array is sampled on a uniform poloidal-flux grid running from
+        the magnetic axis to the boundary, as in a g-EQDSK file.
+        """
+        known = ('fpol', 'pres', 'ffprime', 'pprime', 'q')
+        unknown = sorted(set(profiles) - set(known))
+        if unknown:
+            raise ValueError(f"Unknown profiles {unknown}; expected any of {known}.")
+        if not profiles:
+            return
+        lengths = {np.shape(values) for values in profiles.values()}
+        if len(lengths) != 1 or len(next(iter(lengths))) != 1 or next(iter(lengths))[0] < 2:
+            raise ValueError("Profiles must be one-dimensional arrays of equal "
+                             "length (at least two points).")
+        npsi = next(iter(lengths))[0]
+
+        psimax = self._psi_edge_init - self._psi_ax_init
+        tmp = np.linspace(0.0, psimax, num=npsi)
+        flux_units = self.flux_normalization
+        if flux_units == "Wb/rad":
+            ffprime_units = "T^2*m^4*rad/Wb"
+            pprime_units = "Pa*rad/Wb"
+        else:
+            ffprime_units = "T^2*m^4/Wb"
+            pprime_units = "Pa/Wb"
+        _psi1d = xr.DataArray(tmp, dims=('rhop',),
+                             attrs={'name': 'psi', 'units': flux_units,
+                                    'desc': 'Magnetic flux',
+                                    'short_name': '$\\Psi$'})
+        _rho1d = xr.DataArray(np.sqrt(tmp/psimax),
+                             dims=('rhop',),
+                             attrs={'name': 'rhop', 'units': '',
+                                    'desc': 'Radial magnetic coord.',
+                                    'short_name': '$\\rho_{pol}$'})
+
+        attrs = {
+            'fpol': {'name': 'fpol', 'units': 'T*m',
+                     'desc': 'F(psi) = RB_phi', 'short_name': '$F$'},
+            'pres': {'name': 'pres', 'units': 'Pa',
+                     'desc': 'Plasma pressure', 'short_name': '$p$'},
+            'ffprime': {'name': 'ffprime', 'units': ffprime_units,
+                        'desc': 'd(F*F)/dPsi', 'short_name': '$FF\'$'},
+            'pprime': {'name': 'pprime', 'units': pprime_units,
+                       'desc': 'dp/dPsi', 'short_name': '$p\'$'},
+            'q': {'name': 'q', 'units': '',
+                  'desc': 'Safety factor', 'short_name': '$q$'},
+        }
+        for name in known:
+            if name in profiles:
+                self._profiles[name] = xr.DataArray(profiles[name],
+                                                    dims=('rhop',),
+                                                    coords={'rhop': _rho1d},
+                                                    attrs=attrs[name])
+
+        # Store coordinate arrays
+        self._profiles['psi'] = _psi1d
+        self._profiles['rho'] = _rho1d
+
     def _build_structured_data(self) -> None:
         """
         Build structured data organization as xr.Dataset views.
@@ -1476,6 +1587,10 @@ class equilibrium:
             'psi_ax': psi_ax_val,
             'psi_bdy': psi_bdy_val,
             'psimax': psimax_val,
+            # Reference scalars, also kept in Bdata and fluxdata.
+            'Baxis': float(self.Bdata.Baxis),
+            'Raus': float(self.fluxdata.attrs['Raus']),
+            'aminor': float(self.fluxdata.attrs['aminor']),
         })
         
         # Profiles: 1D profiles (initially empty, populated by EQDSK or user)
@@ -1603,6 +1718,75 @@ class equilibrium:
     def fpol(self) -> Optional[xr.DataArray]:
         """F(psi) = R*B_phi profile (if available)."""
         return self._profiles.get('fpol', None)
+
+    # COCOS metadata. Loaders that convert their source set the private
+    # ``_*_input`` attributes; otherwise the input equals the internal one.
+    @property
+    def cocos_input(self) -> int:
+        """COCOS convention of the source data."""
+        return getattr(self, '_cocos_input', self._cocos_internal)
+
+    @property
+    def cocos_internal(self) -> int:
+        """COCOS convention of the arrays stored by this object."""
+        return self._cocos_internal
+
+    @property
+    def phiclockwise_input(self) -> bool:
+        """Toroidal-angle orientation of the source data."""
+        return getattr(self, '_phiclockwise_input', self._phiclockwise_internal)
+
+    @property
+    def phiclockwise_internal(self) -> bool:
+        """Toroidal-angle orientation of the stored arrays."""
+        return self._phiclockwise_internal
+
+    @property
+    def flux_normalization_input(self) -> Literal["Wb", "Wb/rad"]:
+        """Poloidal-flux normalization of the source data."""
+        return getattr(self, '_flux_normalization_input',
+                       self._flux_normalization_internal)
+
+    @property
+    def flux_normalization_internal(self) -> Literal["Wb", "Wb/rad"]:
+        """Poloidal-flux normalization of the stored arrays."""
+        return self._flux_normalization_internal
+
+    @property
+    def cocos_info(self) -> Dict[str, Any]:
+        """
+        Full COCOS metadata.
+
+        Returns
+        -------
+        dict
+            Explicit input and internal COCOS descriptors and sign metadata.
+        """
+        from ..io.cocos import cocos as get_cocos
+        cocos_input_obj = get_cocos(self.cocos_input)
+        cocos_internal_obj = get_cocos(self.cocos_internal)
+        return {
+            'cocos_input': self.cocos_input,
+            'cocos_internal': self.cocos_internal,
+            'phiclockwise_input': self.phiclockwise_input,
+            'phiclockwise_internal': self.phiclockwise_internal,
+            'flux_normalization_input': self.flux_normalization_input,
+            'flux_normalization_internal': self.flux_normalization_internal,
+            'cocos_input_obj': cocos_input_obj,
+            'cocos_internal_obj': cocos_internal_obj,
+            'exp_Bp_input': cocos_input_obj.exp_Bp,
+            'sigma_Bp_input': cocos_input_obj.sigma_Bp,
+            'sigma_RpZ_input': cocos_input_obj.sigma_RpZ,
+            'sigma_rhotp_input': cocos_input_obj.sigma_rhotp,
+            'sign_q_pos_input': cocos_input_obj.sign_q_pos,
+            'sign_pprime_pos_input': cocos_input_obj.sign_pprime_pos,
+            'exp_Bp_internal': cocos_internal_obj.exp_Bp,
+            'sigma_Bp_internal': cocos_internal_obj.sigma_Bp,
+            'sigma_RpZ_internal': cocos_internal_obj.sigma_RpZ,
+            'sigma_rhotp_internal': cocos_internal_obj.sigma_rhotp,
+            'sign_q_pos_internal': cocos_internal_obj.sign_q_pos,
+            'sign_pprime_pos_internal': cocos_internal_obj.sign_pprime_pos,
+        }
 
     def add_var(
         self,

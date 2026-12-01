@@ -399,12 +399,11 @@ class eqdsk(equilibrium):
         )
         self._bfield = eqdsk2magnetic(self._gdata)
 
+        # Convention of the source file; the internal one is set by the
+        # parent class from ``cocos``.
         self._cocos_input = self._gdata['cocos_input']
-        self._cocos_internal = self._gdata['cocos_internal']
         self._phiclockwise_input = self._gdata['phiclockwise_input']
-        self._phiclockwise_internal = self._gdata['phiclockwise_internal']
         self._flux_normalization_input = self._gdata['flux_normalization_input']
-        self._flux_normalization_internal = self._gdata['flux_normalization_internal']
 
         boundary_R = self._gdata.get('r_bdy')
         boundary_z = self._gdata.get('z_bdy')
@@ -416,28 +415,24 @@ class eqdsk(equilibrium):
                 boundary_R = None
                 boundary_z = None
 
+        # g-EQDSK 1-D profiles, under the names the parent class expects.
+        profiles = {name: self._gdata[key]
+                    for key, name in (('fpol', 'fpol'), ('prs', 'pres'),
+                                      ('ffp', 'ffprime'), ('pprime', 'pprime'),
+                                      ('q', 'q'))
+                    if key in self._gdata}
+
         # Using the parent class to perform the hard initializing.
         super().__init__(self._gdata['Rgrid'],   self._gdata['zgrid'],
                          self._bfield['br'],     self._bfield['bz'],
                          self._bfield['bphi'],   self._gdata['psi'],
                          self._gdata['Raxis'],   self._gdata['zaxis'],
                          self._gdata['psi_bdy'], self._gdata['psi_ax'],
-                         phiclockwise=self._phiclockwise_internal,
-                         flux_normalization=self._flux_normalization_internal,
                          R_boundary=boundary_R,
-                         z_boundary=boundary_z)
+                         z_boundary=boundary_z,
+                         cocos=self._gdata['cocos_internal'],
+                         profiles=profiles)
 
-        # Populate profiles in the structured data
-        self._populate_profiles()
-        
-        # Keep gs_profs for backward compatibility (alias to _profiles)
-        self.gs_profs = self._profiles
-        
-        # Add variables to plotting registry (backward compatibility)
-        for var_name in self._profiles.data_vars:
-            if var_name not in ['psi', 'rho']:  # Skip coordinate arrays
-                self.add_var(var_name, self._profiles[var_name])
-        
         # Add 2D profile fields if available
         if 'fpolrz' in self._gdata:
             _fpolrz = xr.DataArray(self._gdata['fpolrz'], dims=('R', 'z'),
@@ -458,141 +453,6 @@ class eqdsk(equilibrium):
                                             'short_name': 'p'
                                          })
             self.add_var('prsrz', _prsrz)
-    
-    def _populate_profiles(self) -> None:
-        """Populate the profiles dataset from EQDSK data."""
-        tmp = np.linspace(0.0, self._gdata['psimax'], num=self._gdata['lr'])
-        flux_units = self._flux_normalization_internal
-        if flux_units == "Wb/rad":
-            ffprime_units = "T^2*m^4*rad/Wb"
-            pprime_units = "Pa*rad/Wb"
-        else:
-            ffprime_units = "T^2*m^4/Wb"
-            pprime_units = "Pa/Wb"
-        _psi1d = xr.DataArray(tmp, dims=('rhop',),
-                             attrs={'name': 'psi', 'units': flux_units,
-                                    'desc': 'Magnetic flux',
-                                    'short_name': '$\\Psi$'})
-        _rho1d = xr.DataArray(np.sqrt(tmp/self._gdata['psimax']),
-                             dims=('rhop',),
-                             attrs={'name': 'rhop', 'units': '',
-                                    'desc': 'Radial magnetic coord.',
-                                    'short_name': '$\\rho_{pol}$'})
-
-        # Add profiles to structured _profiles dataset
-        if 'fpol' in self._gdata:
-            self._profiles['fpol'] = xr.DataArray(self._gdata['fpol'],
-                                                  dims=('rhop',),
-                                                  coords={'rhop': _rho1d},
-                                                  attrs={'name': 'fpol',
-                                                         'units': 'T*m',
-                                                         'desc': 'F(psi) = RB_phi',
-                                                         'short_name': '$F$'})
-        
-        if 'prs' in self._gdata:
-            self._profiles['pres'] = xr.DataArray(self._gdata['prs'],
-                                                 dims=('rhop',),
-                                                 coords={'rhop': _rho1d},
-                                                 attrs={'name': 'pres',
-                                                        'units': 'Pa',
-                                                        'desc': 'Plasma pressure',
-                                                        'short_name': '$p$'})
-        
-        if 'ffp' in self._gdata:
-            self._profiles['ffprime'] = xr.DataArray(self._gdata['ffp'],
-                                                    dims=('rhop',),
-                                                    coords={'rhop': _rho1d},
-                                                    attrs={'name': 'ffprime',
-                                                           'units': ffprime_units,
-                                                           'desc': 'd(F*F)/dPsi',
-                                                           'short_name': '$FF\'$'})
-        
-        if 'pprime' in self._gdata:
-            self._profiles['pprime'] = xr.DataArray(self._gdata['pprime'],
-                                                    dims=('rhop',),
-                                                    coords={'rhop': _rho1d},
-                                                    attrs={'name': 'pprime',
-                                                           'units': pprime_units,
-                                                           'desc': 'dp/dPsi',
-                                                           'short_name': '$p\'$'})
-        
-        if 'q' in self._gdata:
-            self._profiles['q'] = xr.DataArray(self._gdata['q'],
-                                              dims=('rhop',),
-                                              coords={'rhop': _rho1d},
-                                              attrs={'name': 'q',
-                                                     'units': '',
-                                                     'desc': 'Safety factor',
-                                                     'short_name': '$q$'})
-        
-        # Store coordinate arrays
-        self._profiles['psi'] = _psi1d
-        self._profiles['rho'] = _rho1d
-    
-    @property
-    def cocos_input(self) -> int:
-        """COCOS convention of the source EQDSK file."""
-        return self._cocos_input
-
-    @property
-    def cocos_internal(self) -> int:
-        """COCOS convention of the arrays stored by this object."""
-        return self._cocos_internal
-
-    @property
-    def phiclockwise_input(self) -> bool:
-        """Toroidal-angle orientation of the source EQDSK."""
-        return self._phiclockwise_input
-
-    @property
-    def phiclockwise_internal(self) -> bool:
-        """Toroidal-angle orientation of the stored arrays."""
-        return self._phiclockwise_internal
-
-    @property
-    def flux_normalization_input(self) -> FluxNormalization:
-        """Poloidal-flux normalization of the source EQDSK file."""
-        return self._flux_normalization_input
-
-    @property
-    def flux_normalization_internal(self) -> FluxNormalization:
-        """Poloidal-flux normalization of the stored arrays."""
-        return self._flux_normalization_internal
-    
-    @property
-    def cocos_info(self) -> Dict[str, Any]:
-        """
-        Full COCOS metadata.
-        
-        Returns
-        -------
-        dict
-            Explicit input and internal COCOS descriptors and sign metadata.
-        """
-        cocos_input_obj = get_cocos(self._cocos_input)
-        cocos_internal_obj = get_cocos(self._cocos_internal)
-        return {
-            'cocos_input': self._cocos_input,
-            'cocos_internal': self._cocos_internal,
-            'phiclockwise_input': self._phiclockwise_input,
-            'phiclockwise_internal': self._phiclockwise_internal,
-            'flux_normalization_input': self._flux_normalization_input,
-            'flux_normalization_internal': self._flux_normalization_internal,
-            'cocos_input_obj': cocos_input_obj,
-            'cocos_internal_obj': cocos_internal_obj,
-            'exp_Bp_input': cocos_input_obj.exp_Bp,
-            'sigma_Bp_input': cocos_input_obj.sigma_Bp,
-            'sigma_RpZ_input': cocos_input_obj.sigma_RpZ,
-            'sigma_rhotp_input': cocos_input_obj.sigma_rhotp,
-            'sign_q_pos_input': cocos_input_obj.sign_q_pos,
-            'sign_pprime_pos_input': cocos_input_obj.sign_pprime_pos,
-            'exp_Bp_internal': cocos_internal_obj.exp_Bp,
-            'sigma_Bp_internal': cocos_internal_obj.sigma_Bp,
-            'sigma_RpZ_internal': cocos_internal_obj.sigma_RpZ,
-            'sigma_rhotp_internal': cocos_internal_obj.sigma_rhotp,
-            'sign_q_pos_internal': cocos_internal_obj.sign_q_pos,
-            'sign_pprime_pos_internal': cocos_internal_obj.sign_pprime_pos,
-        }
     
     def _internal_geqdsk_data(self) -> Dict[str, Any]:
         """Return an independent FreeQDSK-schema snapshot of stored data."""
