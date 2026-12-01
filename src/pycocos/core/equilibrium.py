@@ -4116,8 +4116,10 @@ class equilibrium:
         else:
             d_dr = FinDiff(0, R_fine[1] - R_fine[0], 1, acc=4)
             d_dz = FinDiff(1, z_fine[1] - z_fine[0], 1, acc=4)
-            equilibrium_dPsi_dr = np.asarray(d_dr(psirz), dtype=np.float64)
-            equilibrium_dPsi_dz = np.asarray(d_dz(psirz), dtype=np.float64)
+            # Plain ndarray: findiff updates its output in place, and newer
+            # xarray refuses in-place arithmetic between misaligned slices.
+            equilibrium_dPsi_dr = np.asarray(d_dr(psirz_vals), dtype=np.float64)
+            equilibrium_dPsi_dz = np.asarray(d_dz(psirz_vals), dtype=np.float64)
 
         flat_indices = np.flatnonzero(coordinate_domain.ravel())
         flat_R = grr.ravel()
