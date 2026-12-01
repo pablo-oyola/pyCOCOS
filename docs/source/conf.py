@@ -17,7 +17,7 @@ if str(SRC) not in sys.path:
 project = "pyCOCOS"
 author = "superNOVA contributors"
 copyright = "2026, superNOVA contributors"
-release = "0.1.0"
+release = "0.2.0"
 
 extensions = [
     "myst_parser",
