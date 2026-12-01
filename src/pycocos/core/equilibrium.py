@@ -2225,9 +2225,6 @@ class equilibrium:
 
         Parameters
         ----------
-        use_numba : bool, optional
-            If True, use a Numba kernel for the hot loops. If False, use a
-            FinDiff-based NumPy implementation. Default is True.
         cache : bool, optional
             If True, store the result internally in ``self.Kdata``,
             ``self.curvaturedata`` (legacy alias), and ``self._curvature``.
