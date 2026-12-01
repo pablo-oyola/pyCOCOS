@@ -33,7 +33,7 @@ Both the PascalCase classes and the lowercase aliases delegate to the same
 underlying objects; pick whichever style matches your codebase.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .coordinates import (
     CoordinateAccuracy,
