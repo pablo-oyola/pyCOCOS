@@ -51,6 +51,9 @@ Coordinates
    :members:
    :undoc-members:
 
+.. automodule:: pycocos.coordinates._coordinate_transformation
+   :members:
+
 .. automodule:: pycocos.coordinates.checkpoint
    :members:
    :undoc-members:
