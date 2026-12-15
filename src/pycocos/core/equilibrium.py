@@ -4655,6 +4655,7 @@ class equilibrium:
         # Private numerical engine used by the unchanged public transform
         # methods. It is intentionally not serialized as an xarray object.
         mag_coords_obj._coordinate_map = coordinate_map
+        mag_coords_obj.coordinate_system = coordinate_system.lower()
         mag_coords_obj._theta_tolerance = float(accuracy.theta_tolerance)
 
         node_psi, node_theta = np.meshgrid(
