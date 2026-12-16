@@ -181,8 +181,22 @@ def _sample_surfaces(
     coordinates: MagneticCoordinates,
     psi: Optional[np.ndarray],
     ntheta: int,
+    normalized_psi: bool=True
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Sample ``R, |grad(psi)|, |B|, q`` uniformly in the fitted angle."""
+    """Sample ``R, |grad(psi)|, |B|, q`` uniformly in the fitted angle.
+    
+    Parameters
+    ----------
+    coordinates: MagneticCoordinats
+        Input magnetic coordinates object with the transformation.
+    psi: float array, optional
+        Where to evaluate the radial positions of the elements.
+    ntheta: int
+        Number of elements to sample the equidistant points in theta.
+    normalized_psi: bool
+        Whether the input psi is considered as normalized flux, instead
+        of the raw value.
+    """
     coordinate_map = coordinates.coordinate_map
     if coordinate_map is None:
         raise ValueError(
@@ -192,11 +206,32 @@ def _sample_surfaces(
     nodes = coordinates.coords["psi0"].values
     profiles = coordinates.deriv
 
-    surfaces = nodes if psi is None else np.atleast_1d(np.asarray(psi, float))
+    if psi is None:
+        # In this case, the user provided no elements in the
+        # radial direction, so we take the internal points in 
+        # psi. The keyword `normalized_psi` is ignored here, 
+        # as the internal values are already raw poloidal flux.
+        surfaces = nodes
+    else:
+        psi = np.atleast_1d(np.asarray(psi, dtype=float))
+        psiax = coordinates.coords.psi0.psi_axis
+        psiedge = coordinates.coords.psi0.psi_boundary
+        psi_normalization = psiedge - psiax
+        if normalized_psi:
+            # The input is normalized flux.
+            psi_normalized = psi_normalization * psi + psiax
+        else:
+            psi_normalized = psi
+        surfaces = psi_normalized
+
     if surfaces.ndim != 1:
         raise ValueError("psi must be a vector of flux surfaces.")
     if np.any((surfaces < np.min(nodes)) | (surfaces > np.max(nodes))):
-        raise ValueError("psi lies outside of the fitted magnetic coordinates.")
+        flags = (surfaces < np.min(nodes)) + (surfaces > np.max(nodes))
+        elements_out = surfaces[flags]
+        raise ValueError("psi lies outside of the fitted magnetic " +
+                         f"coordinates: {elements_out} " + 
+                         f"at indices {np.where(flags)[0]}")
     q, F, I = (
         np.interp(surfaces, nodes, values.values)
         for values in (profiles.q, profiles.F, profiles.I)
@@ -219,6 +254,79 @@ def _sample_surfaces(
     return R, grad_psi, B, q
 
 
+def transformation_matrix(
+    coordinates: MagneticCoordinates,
+    *,
+    m: Sequence[int],
+    n: int,
+    target: CoordinateSystem,
+    m_target: Optional[Sequence[int]] = None,
+    psi: Optional[np.ndarray] = None,
+    straight_target: bool = True,
+    ntheta: Optional[int] = None,
+    normalized_psi: bool = True
+) -> np.ndarray:
+    """Matrix taking the harmonics of ``coordinates`` to another system.
+
+    Parameters
+    ----------
+    coordinates : MagneticCoordinates
+        Result of ``Equilibrium.compute_coordinates`` for the origin system.
+        The target system does not need to be computed.
+    m, n : sequence of int, int
+        Origin poloidal mode numbers and the toroidal mode number in
+        ``exp(i*(m*theta - n*zeta))``.
+    target : str or (i, j, k)
+        Target system, see :func:`harmonic_transformation_matrix`.
+    m_target : sequence of int, optional
+        Target poloidal mode numbers. Defaults to ``m``.
+    psi : np.ndarray, optional
+        Flux surfaces, normalized or physical according to
+        ``normalized_psi``. Defaults to the radial grid of ``coordinates``.
+    straight_target : bool, optional
+        Whether to use the straight magnetic field line coordinates.
+        False to use the geometric toroidal angle in the target.
+    ntheta : int, optional
+        Poloidal quadrature points. By default, at least 512 and sixteen per
+        poloidal mode.
+    normalized_psi : bool, optional
+        Whether to consider the input psi as normalized flux.
+
+    Returns
+    -------
+    np.ndarray
+        Complex array with shape ``(psi.size, m_target.size, m.size)``.
+    """
+    origin = getattr(coordinates, "coordinate_system", None)
+    if origin is None:
+        raise ValueError(
+            "The coordinates do not identify their coordinate system. Build "
+            "them with Equilibrium.compute_coordinates."
+        )
+    modes_in = _as_mode_numbers(m, "m")
+    modes_out = (
+        modes_in if m_target is None else _as_mode_numbers(m_target, "m_target")
+    )
+    if ntheta is None:
+        highest = int(max(np.max(np.abs(modes_in)), np.max(np.abs(modes_out))))
+        ntheta = max(_MINIMUM_THETA_POINTS, 16 * highest)
+
+    R, grad_psi, B, q = _sample_surfaces(coordinates, psi, int(ntheta), 
+                                         normalized_psi=normalized_psi)
+    return harmonic_transformation_matrix(
+        R,
+        grad_psi,
+        B,
+        q,
+        origin=origin,
+        target=target,
+        n=n,
+        m_origin=modes_in,
+        m_target=modes_out,
+        straight_target=straight_target,
+    )
+
+
 def transform_harmonics(
     coordinates: MagneticCoordinates,
     f: np.ndarray,
@@ -230,6 +338,7 @@ def transform_harmonics(
     psi: Optional[np.ndarray] = None,
     straight_target: bool = True,
     ntheta: Optional[int] = None,
+    normalized_psi: bool = True
 ) -> np.ndarray:
     """Express the harmonics ``f_nm(psi)`` in another coordinate system.
 
@@ -248,53 +357,43 @@ def transform_harmonics(
     m_target : sequence of int, optional
         Poloidal mode numbers to return. Defaults to ``m``.
     psi : np.ndarray, optional
-        Physical poloidal flux of each row of ``f``. Defaults to the radial
-        grid of ``coordinates``.
+        Poloidal flux of each row of ``f``, normalized or physical according
+        to ``normalized_psi``. Defaults to the radial grid of ``coordinates``.
     straight_target : bool, optional
+        Whether to use the straight magnetic field line coordinates.
         False to use the geometric toroidal angle in the target.
     ntheta : int, optional
-        Poloidal quadrature points. By default, at least 512 and eight per
+        Poloidal quadrature points. By default, at least 512 and sixteen per
         poloidal mode.
-
+    normalized_psi: bool
+        Whether to consider the input psi as normalized flux.
     Returns
     -------
     np.ndarray
         Complex coefficients with shape ``(psi.size, m_target.size)``.
     """
-    origin = getattr(coordinates, "coordinate_system", None)
-    if origin is None:
-        raise ValueError(
-            "The coordinates do not identify their coordinate system. Build "
-            "them with Equilibrium.compute_coordinates."
-        )
-    modes_in = _as_mode_numbers(m, "m")
-    modes_out = (
-        modes_in if m_target is None else _as_mode_numbers(m_target, "m_target")
-    )
-    if ntheta is None:
-        highest = int(max(np.max(np.abs(modes_in)), np.max(np.abs(modes_out))))
-        ntheta = max(_MINIMUM_THETA_POINTS, 16 * highest)
-
-    R, grad_psi, B, q = _sample_surfaces(coordinates, psi, int(ntheta))
-    coefficients = np.asarray(f)
-    if coefficients.shape != (q.size, modes_in.size):
-        raise ValueError(
-            f"f has shape {coefficients.shape}; expected "
-            f"(psi, m) = {(q.size, modes_in.size)}."
-        )
-    matrix = harmonic_transformation_matrix(
-        R,
-        grad_psi,
-        B,
-        q,
-        origin=origin,
-        target=target,
+    matrix = transformation_matrix(
+        coordinates,
+        m=m,
         n=n,
-        m_origin=modes_in,
-        m_target=modes_out,
+        target=target,
+        m_target=m_target,
+        psi=psi,
         straight_target=straight_target,
+        ntheta=ntheta,
+        normalized_psi=normalized_psi,
     )
+    coefficients = np.asarray(f)
+    expected = (matrix.shape[0], matrix.shape[2])
+    if coefficients.shape != expected:
+        raise ValueError(
+            f"f has shape {coefficients.shape}; expected (psi, m) = {expected}."
+        )
     return np.einsum("...ab,...b->...a", matrix, coefficients)
 
 
-__all__ = ["harmonic_transformation_matrix", "transform_harmonics"]
+__all__ = [
+    "harmonic_transformation_matrix",
+    "transform_harmonics",
+    "transformation_matrix",
+]
