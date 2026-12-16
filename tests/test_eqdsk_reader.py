@@ -1,5 +1,4 @@
 import inspect
-import shutil
 import warnings
 import numpy as np
 import pytest
@@ -818,13 +817,6 @@ def test_eqdsk_coordinates_reconstruct_bphi_from_fpol(monkeypatch, tmp_path):
         atol=2.0e-14,
     )
 
-    source_arrays = eq._coordinate_checkpoint_source_arrays()  # noqa: SLF001
-    np.testing.assert_array_equal(source_arrays["fpol"], eq.fpol)
-    np.testing.assert_array_equal(
-        source_arrays["fpol_coordinate"],
-        eq.fpol.rhop,
-    )
-
 
 def test_coordinates_fall_back_to_bphi_without_fpol(monkeypatch, tmp_path):
     eq = _make_fake_eq_instance(monkeypatch, tmp_path)
@@ -857,9 +849,6 @@ def test_coordinates_fall_back_to_bphi_without_fpol(monkeypatch, tmp_path):
         method="cubic",
     )
     np.testing.assert_allclose(forwarded["bphi"], expected)
-    source_arrays = eq._coordinate_checkpoint_source_arrays()  # noqa: SLF001
-    assert "fpol" not in source_arrays
-    assert "fpol_coordinate" not in source_arrays
 
 
 def test_eqdsk_class_supports_clockwise_full_weber_internal_cocos(
@@ -1147,18 +1136,14 @@ def test_build_magnetic_coordinates_dataset_boozer_current_convention(monkeypatc
     assert "J*B**2 = I + qF" in mag.deriv["h"].attrs["desc"]
 
 
-def test_coordinate_checkpoint_bypasses_surface_reconstruction(
+def test_compute_coordinates_forwards_resolution_and_diagnostics(
     monkeypatch,
     tmp_path,
 ):
-    checkpoint_root = tmp_path / "coordinate-checkpoints"
-    first_eq = _make_fake_eq_instance(monkeypatch, tmp_path)
-    kernel_calls = 0
+    eq = _make_fake_eq_instance(monkeypatch, tmp_path)
     forwarded = {}
 
     def fake_compute_magnetic_coordinates(**kwargs):
-        nonlocal kernel_calls
-        kernel_calls += 1
         forwarded.update(kwargs)
         psi = np.asarray(kwargs["psigrid"], dtype=np.float64)
         theta = np.linspace(0.0, 2.0 * np.pi, int(kwargs["ltheta"]))
@@ -1180,153 +1165,29 @@ def test_coordinate_checkpoint_bypasses_surface_reconstruction(
         "compute_magnetic_coordinates",
         fake_compute_magnetic_coordinates,
     )
-    first_builder_calls = 0
-    first_builder_kwargs = {}
+    built = {}
 
-    def first_builder(*args, **kwargs):
-        nonlocal first_builder_calls
-        first_builder_calls += 1
-        first_builder_kwargs.update(kwargs)
-        return SimpleNamespace(origin="computed")
+    def fake_builder(*args, **kwargs):
+        built.update(kwargs)
+        return SimpleNamespace()
 
     monkeypatch.setattr(
-        first_eq,
+        eq,
         "_build_magnetic_coordinates_dataset",
-        first_builder,
+        fake_builder,
     )
-    uncached_checkpoint = first_eq.compute_coordinates(
+    eq.compute_coordinates(
         lpsi=8,
         ltheta=16,
         dr_hr=0.05,
         dz_hz=0.05,
         n_theta_geom=512,
-    )
-    assert uncached_checkpoint.origin == "computed"
-    assert kernel_calls == 1
-    assert not checkpoint_root.exists()
-
-    first = first_eq.compute_coordinates(
-        lpsi=8,
-        ltheta=16,
-        dr_hr=0.05,
-        dz_hz=0.05,
-        n_theta_geom=512,
-        checkpoint_dir=checkpoint_root,
-    )
-    assert kernel_calls == 2
-    assert first_builder_calls == 2
-    assert first_builder_kwargs["build_metric_cache"] is False
-    assert (
-        first_builder_kwargs["construction_diagnostics"][
-            "toroidal_field_source"
-        ]
-        == "fpol(psi)/R"
     )
     assert forwarded["n_theta_geom"] == 512
-    assert first._coordinate_checkpoint["status"] == "written"
-    cached = first_eq.compute_coordinates(
-        lpsi=8,
-        ltheta=16,
-        dr_hr=0.05,
-        dz_hz=0.05,
-        n_theta_geom=512,
-        checkpoint_dir=checkpoint_root,
-    )
-    assert cached is first
-    assert kernel_calls == 2
-    assert first_builder_calls == 2
-    assert len(first_eq._coordinate_build_cache) == 1  # noqa: SLF001
-
-    checkpoint_path = first._coordinate_checkpoint["path"]
-    shutil.rmtree(checkpoint_path)
-    republished = first_eq.compute_coordinates(
-        lpsi=8,
-        ltheta=16,
-        dr_hr=0.05,
-        dz_hz=0.05,
-        n_theta_geom=512,
-        checkpoint_dir=checkpoint_root,
-    )
-    assert republished.origin == "computed"
-    assert republished._coordinate_checkpoint["status"] == "written"
-    assert kernel_calls == 3
-    assert first_builder_calls == 3
-
-    recomputed = first_eq.compute_coordinates(
-        lpsi=8,
-        ltheta=16,
-        dr_hr=0.05,
-        dz_hz=0.05,
-        n_theta_geom=512,
-        checkpoint_dir=checkpoint_root,
-        reuse_cache=False,
-        reuse_checkpoint=False,
-    )
-    assert recomputed.origin == "computed"
-    assert kernel_calls == 4
-    assert first_builder_calls == 4
-    assert not first_eq._coordinate_build_cache  # noqa: SLF001
-
-    second_eq = _make_fake_eq_instance(monkeypatch, tmp_path)
-
-    def forbidden_compute(**kwargs):
-        pytest.fail("verified checkpoint should bypass surface construction")
-
-    monkeypatch.setattr(
-        equilibrium_mod,
-        "compute_magnetic_coordinates",
-        forbidden_compute,
-    )
-    restored = {}
-
-    def restored_builder(*args, **kwargs):
-        restored["psigrid"] = np.asarray(args[0]).copy()
-        restored["core_indices"] = np.asarray(kwargs["core_indices"]).copy()
-        return SimpleNamespace(origin="checkpoint")
-
-    monkeypatch.setattr(
-        second_eq,
-        "_build_magnetic_coordinates_dataset",
-        restored_builder,
-    )
-    second = second_eq.compute_coordinates(
-        lpsi=8,
-        ltheta=16,
-        dr_hr=0.05,
-        dz_hz=0.05,
-        n_theta_geom=512,
-        checkpoint_dir=checkpoint_root,
-    )
-    assert second.origin == "checkpoint"
-    assert second._coordinate_checkpoint["status"] == "loaded"
-    assert restored["core_indices"].size == 8
-    assert restored["psigrid"].size >= 8
-
-
-def test_custom_coordinate_checkpoint_requires_cache_version(
-    monkeypatch,
-    tmp_path,
-):
-    from pycocos.coordinates.registry import (
-        JACOBIAN_REGISTRY,
-        register_coordinate_system,
-    )
-
-    name = "unversioned_checkpoint_test"
-
-    def custom_jacobian(context):
-        return np.ones_like(context["B"])
-
-    register_coordinate_system(name, custom_jacobian)
-    try:
-        eq = _make_fake_eq_instance(monkeypatch, tmp_path)
-        with pytest.raises(ValueError, match="cache_version"):
-            eq.compute_coordinates(
-                coordinate_system=name,
-                checkpoint_dir=tmp_path / "custom-checkpoint",
-            )
-    finally:
-        JACOBIAN_REGISTRY.pop(name, None)
+    assert built["core_indices"].size == 8
+    assert built["build_metric_cache"] is False
+    diagnostics = built["construction_diagnostics"]
+    assert diagnostics["toroidal_field_source"] == "fpol(psi)/R"
 
 
 def test_plot2d_var_transposes_data_for_rz_layout(monkeypatch, tmp_path):

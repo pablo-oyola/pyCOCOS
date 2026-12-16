@@ -49,8 +49,8 @@ and reflection residuals meet the selected budget. Oversized sparse repairs
 are diagnosed and rejected before matrix assembly unless the caller explicitly
 selects ``projected_bridge_repair_strategy="allow"``.
 
-Coordinate Map and Checkpoints
-------------------------------
+Coordinate Map
+--------------
 
 ``MagneticCoordinates.coordinate_map`` is the fitted spectral map. It supports
 map values, differentials, and angle inversion at any ``(psi, theta)``, while
@@ -61,12 +61,6 @@ The R-z grid construction requests only mapped values and direct coordinate
 tangents from each 20,000-point chunk. Reciprocal bases and metric tensors are
 not allocated before the physical-flux correction; the corrected sparse
 axisymmetric basis is then inverted analytically.
-
-Supplying ``checkpoint_dir`` persists the traced/fitted construction state in
-a content-addressed directory. Keys include canonical source-array hashes,
-the normalized build configuration, and an algorithm version. JSON manifests,
-the primitive-only NPZ payload, and per-array hashes are verified on load;
-pickle is never enabled.
 
 Numba Hot Paths
 ---------------

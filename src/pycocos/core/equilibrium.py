@@ -3,10 +3,7 @@ Library to handle the magnetic equilibrium and compute magnetic coordinates
 related to tokamaks.
 """
 
-import os
-
 import numpy as np
-import scipy
 import xarray as xr
 from typing import Union, Optional, Tuple, Dict, Any, Literal, Mapping
 from findiff import FinDiff
@@ -27,19 +24,9 @@ from ..coordinates.accuracy import (
     CoordinateAccuracyProfile,
     resolve_coordinate_accuracy,
 )
-from ..coordinates.registry import (
-    _get_jacobian_cache_identity,
-    get_jacobian_function,
-)
+from ..coordinates.registry import get_jacobian_function
 from ..coordinates.compute_coordinates import compute_magnetic_coordinates
 from ..coordinates.coordinate_map import SpectralCoordinateMap
-from ..coordinates.checkpoint import (
-    coordinate_checkpoint_key,
-    coordinate_checkpoint_path,
-    load_coordinate_checkpoint,
-    namespace_array_group,
-    write_coordinate_checkpoint,
-)
 from .magnetic_coordinates import magnetic_coordinates as MagneticCoordinates
 
 
@@ -49,29 +36,6 @@ _PROJECTED_FLUX_LABEL_TOLERANCE = (
 _PROJECTED_BRIDGE_MAX_COEFFICIENTS = 1_000_000
 _PROJECTED_BRIDGE_MAX_CONSTRAINT_ROWS = 500_000
 _PROJECTED_BRIDGE_MAX_DESIGN_NONZEROS = 8_000_000
-_COORDINATE_CHECKPOINT_ALGORITHM_VERSION = "spectral-coordinate-map-v2"
-_COORDINATE_RESULT_CACHE_LIMIT = 1
-
-
-def _coordinate_checkpoint_metadata_value(value: Any) -> Any:
-    """Convert construction diagnostics to finite JSON-compatible values."""
-
-    if isinstance(value, np.ndarray):
-        return [_coordinate_checkpoint_metadata_value(item) for item in value]
-    if isinstance(value, np.generic):
-        value = value.item()
-    if isinstance(value, Mapping):
-        return {
-            str(key): _coordinate_checkpoint_metadata_value(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_coordinate_checkpoint_metadata_value(item) for item in value]
-    if isinstance(value, float) and not np.isfinite(value):
-        # Non-finite values occur only in optional diagnostics (for example a
-        # solver tolerance on a fast path that never launched the solver).
-        return None
-    return value
 
 
 class ProjectedFluxBridgeSizeError(RuntimeError):
@@ -2724,194 +2688,6 @@ class equilibrium:
         return self.plot2d_var(var, name=name, ax=ax,
                               put_labels=put_labels, image=image, **kwargs)
 
-    def _coordinate_checkpoint_source_arrays(self) -> Dict[str, np.ndarray]:
-        """Return the authoritative arrays that determine coordinate output."""
-
-        arrays = {
-            "Rgrid": np.asarray(self.Rgrid, dtype=np.float64),
-            "zgrid": np.asarray(self.zgrid, dtype=np.float64),
-            "psi": np.asarray(self.flux.psi, dtype=np.float64),
-            "Br": np.asarray(self.field.Br, dtype=np.float64),
-            "Bz": np.asarray(self.field.Bz, dtype=np.float64),
-            "Bphi": np.asarray(self.field.Bphi, dtype=np.float64),
-            "axis_and_flux": np.asarray(
-                [
-                    float(self.geometry.R_axis.values),
-                    float(self.geometry.z_axis.values),
-                    float(
-                        self.geometry.attrs.get("psi_ax", self._psi_ax_init)
-                    ),
-                    float(
-                        self.geometry.attrs.get(
-                            "psi_bdy",
-                            self._psi_edge_init,
-                        )
-                    ),
-                ],
-                dtype=np.float64,
-            ),
-        }
-        if self.fpol is not None:
-            if len(self.fpol.dims) != 1:
-                raise ValueError("fpol must have exactly one radial dimension.")
-            arrays["fpol"] = np.asarray(self.fpol, dtype=np.float64)
-            radial_dim = self.fpol.dims[0]
-            if radial_dim in self.fpol.coords:
-                arrays["fpol_coordinate"] = np.asarray(
-                    self.fpol.coords[radial_dim],
-                    dtype=np.float64,
-                )
-        if "R_boundary" in self.geometry:
-            arrays["R_boundary"] = np.asarray(
-                self.geometry.R_boundary,
-                dtype=np.float64,
-            )
-        if "z_boundary" in self.geometry:
-            arrays["z_boundary"] = np.asarray(
-                self.geometry.z_boundary,
-                dtype=np.float64,
-            )
-        return arrays
-
-    @staticmethod
-    def _coordinate_checkpoint_state_arrays(
-        *,
-        psigrid: np.ndarray,
-        thtable: np.ndarray,
-        nutable: np.ndarray,
-        jacobian: np.ndarray,
-        Rtransform: np.ndarray,
-        ztransform: np.ndarray,
-        Rgrid: np.ndarray,
-        zgrid: np.ndarray,
-        q: np.ndarray,
-        F: np.ndarray,
-        I: np.ndarray,
-        core_indices: np.ndarray,
-        coordinate_psi_field: Optional[np.ndarray],
-    ) -> Dict[str, np.ndarray]:
-        state = {
-            "psigrid": np.asarray(psigrid),
-            "thtable": np.asarray(thtable),
-            "nutable": np.asarray(nutable),
-            "jacobian": np.asarray(jacobian),
-            "Rtransform": np.asarray(Rtransform),
-            "ztransform": np.asarray(ztransform),
-            "Rgrid": np.asarray(Rgrid),
-            "zgrid": np.asarray(zgrid),
-            "q": np.asarray(q),
-            "F": np.asarray(F),
-            "I": np.asarray(I),
-            "core_indices": np.asarray(core_indices, dtype=np.int64),
-        }
-        if coordinate_psi_field is not None:
-            state["coordinate_psi_field"] = np.asarray(
-                coordinate_psi_field,
-                dtype=np.float64,
-            )
-        return state
-
-    def _coordinate_result_from_checkpoint(
-        self,
-        arrays: Mapping[str, np.ndarray],
-        metadata: Mapping[str, Any],
-        *,
-        build_metric_cache: bool,
-    ) -> MagneticCoordinates:
-        """Reconstruct a coordinate result from verified primitive state."""
-
-        required = {
-            "psigrid",
-            "thtable",
-            "nutable",
-            "jacobian",
-            "Rtransform",
-            "ztransform",
-            "Rgrid",
-            "zgrid",
-            "q",
-            "F",
-            "I",
-            "core_indices",
-        }
-        missing = sorted(required.difference(arrays))
-        if missing:
-            raise ValueError(
-                "Coordinate checkpoint is missing construction arrays: "
-                + ", ".join(missing)
-            )
-        accuracy = CoordinateAccuracy(**dict(metadata["accuracy"]))
-        return self._build_magnetic_coordinates_dataset(
-            arrays["psigrid"],
-            arrays["thtable"],
-            arrays["nutable"],
-            arrays["jacobian"],
-            arrays["Rtransform"],
-            arrays["ztransform"],
-            arrays["Rgrid"],
-            arrays["zgrid"],
-            arrays["q"],
-            arrays["F"],
-            arrays["I"],
-            int(metadata["ntht_pad"]),
-            str(metadata["coordinate_system"]),
-            spectral_max_mode=int(metadata["spectral_max_mode"]),
-            core_indices=np.asarray(arrays["core_indices"], dtype=np.int64),
-            radial_support_metadata=dict(
-                metadata.get("radial_support_metadata", {})
-            ),
-            symmetry_projection_audit=metadata.get(
-                "symmetry_projection_audit"
-            ),
-            coordinate_psi_field=arrays.get("coordinate_psi_field"),
-            coordinate_accuracy=accuracy,
-            construction_diagnostics=dict(
-                metadata.get("construction_diagnostics", {})
-            ),
-            build_metric_cache=build_metric_cache,
-        )
-
-    def _activate_coordinate_result(
-        self,
-        coordinate_system: str,
-        result: MagneticCoordinates,
-    ) -> None:
-        """Expose the most recent result without changing legacy caches."""
-
-        coord_sys_lower = str(coordinate_system).lower()
-        self.coord_sys = coord_sys_lower
-        if not hasattr(self, "_magnetic_coordinates_cache"):
-            self._magnetic_coordinates_cache = {}
-        self._magnetic_coordinates_cache[coord_sys_lower] = result
-        self.magnetic_coordinates = result
-
-    def _store_coordinate_build_cache(
-        self,
-        key: tuple[Any, ...],
-        result: MagneticCoordinates,
-        *,
-        enabled: bool,
-    ) -> None:
-        """Retain only the latest exact result requested for reuse.
-
-        Full coordinate objects can own gigabyte-scale R-z arrays.  A single
-        entry captures immediate repeated calls without allowing accuracy or
-        resolution scans to accumulate an unbounded second result cache.  The
-        historical per-coordinate-system cache remains the public ``coords``
-        interface and continues to retain its latest result.
-        """
-
-        if not hasattr(self, "_coordinate_build_cache"):
-            self._coordinate_build_cache = {}
-        if not enabled:
-            self._coordinate_build_cache.clear()
-            return
-        if key not in self._coordinate_build_cache:
-            self._coordinate_build_cache.clear()
-        self._coordinate_build_cache[key] = result
-        while len(self._coordinate_build_cache) > _COORDINATE_RESULT_CACHE_LIMIT:
-            self._coordinate_build_cache.pop(next(iter(self._coordinate_build_cache)))
-
     def compute_coordinates(self, coordinate_system: str='boozer',
                            lpsi: int=201, ltheta: int=256,
                            dr_hr: float=1.0e-3, dz_hz: float=1.0e-3,
@@ -2936,12 +2712,7 @@ class equilibrium:
                                "bounded", "allow"
                            ]="bounded",
                            n_theta_geom: Optional[int]=None,
-                           build_metric_cache: bool=False,
-                           reuse_cache: bool=True,
-                           checkpoint_dir: Optional[
-                               Union[str, os.PathLike]
-                           ]=None,
-                           reuse_checkpoint: bool=True):
+                           build_metric_cache: bool=False):
         """
         Compute magnetic coordinates for the specified coordinate system.
 
@@ -3015,17 +2786,6 @@ class equilibrium:
             Construct the full derived Lamé and metric caches eagerly. This is
             independent of the coordinate derivatives themselves. The default
             False builds them transparently on first access.
-        reuse_cache : bool, optional
-            Reuse an exactly matching result already computed by this
-            equilibrium instance. Default True.
-        checkpoint_dir : path-like, optional
-            Content-addressed checkpoint root for the expensive traced and
-            fitted surface state. Matching checkpoints bypass surface tracing
-            on later processes or equilibrium instances.
-        reuse_checkpoint : bool, optional
-            Load an existing verified checkpoint when available. If False, a
-            matching existing checkpoint is verified after construction but
-            is not used as an input. Default True.
 
         Returns
         -------
@@ -3046,143 +2806,12 @@ class equilibrium:
             theta_tolerance=theta_tolerance,
         )
 
-        for name, value in (
-            ("build_metric_cache", build_metric_cache),
-            ("reuse_cache", reuse_cache),
-            ("reuse_checkpoint", reuse_checkpoint),
-        ):
-            if not isinstance(value, (bool, np.bool_)):
-                raise TypeError(f"{name} must be boolean.")
+        if not isinstance(build_metric_cache, (bool, np.bool_)):
+            raise TypeError("build_metric_cache must be boolean.")
 
         # Get the Jacobian function for this coordinate system
         jacobian_func = get_jacobian_function(coordinate_system)
-        (
-            jacobian_runtime_cache_token,
-            jacobian_persistent_cache_version,
-        ) = _get_jacobian_cache_identity(coordinate_system)
-        if (
-            checkpoint_dir is not None
-            and jacobian_persistent_cache_version is None
-        ):
-            raise ValueError(
-                "Persistent coordinate checkpoints for a custom coordinate "
-                "system require register_coordinate_system(..., "
-                "cache_version='...')."
-            )
 
-        source_arrays = self._coordinate_checkpoint_source_arrays()
-        build_config = {
-            "coordinate_system": str(coordinate_system).lower(),
-            "jacobian_module": str(getattr(jacobian_func, "__module__", "")),
-            "jacobian_qualname": str(
-                getattr(jacobian_func, "__qualname__", repr(jacobian_func))
-            ),
-            "jacobian_cache_version": (
-                jacobian_persistent_cache_version
-                if jacobian_persistent_cache_version is not None
-                else jacobian_runtime_cache_token
-            ),
-            "lpsi": int(lpsi),
-            "ltheta": int(ltheta),
-            "dr_hr": float(dr_hr),
-            "dz_hz": float(dz_hz),
-            "padding": float(padding),
-            "ntht_pad": int(ntht_pad),
-            "rhopol_min": None if rhopol_min is None else float(rhopol_min),
-            "rhopol_max": None if rhopol_max is None else float(rhopol_max),
-            "spectral_max_mode": int(spectral_max_mode),
-            "radial_guard_surfaces": int(radial_guard_surfaces),
-            "enforce_up_down_symmetry": bool(enforce_up_down_symmetry),
-            "symmetry_tolerance": (
-                None if symmetry_tolerance is None else float(symmetry_tolerance)
-            ),
-            "bridge_flux_tolerance": float(accuracy.bridge_flux_tolerance),
-            "surface_flux_tolerance": float(accuracy.surface_flux_tolerance),
-            "constraint_flux_tolerance": float(
-                accuracy.constraint_flux_tolerance
-            ),
-            "theta_tolerance": float(accuracy.theta_tolerance),
-            "projected_bridge_repair_strategy": str(
-                projected_bridge_repair_strategy
-            ),
-            "n_theta_geom": (
-                None if n_theta_geom is None else int(n_theta_geom)
-            ),
-            "phiclockwise": bool(self.phiclockwise),
-            "flux_normalization": str(self.flux_normalization),
-            "toroidal_field_source": (
-                "fpol(psi)/R" if self.fpol is not None else "Bphi interpolation"
-            ),
-            # Reconstructing a checkpoint refits its stored surface tables.
-            # Library versions therefore belong to the durable numerical
-            # identity alongside the explicit algorithm version.
-            "numpy_version": str(np.__version__),
-            "scipy_version": str(scipy.__version__),
-        }
-        construction_key = coordinate_checkpoint_key(
-            source_arrays,
-            build_config,
-            algorithm_version=_COORDINATE_CHECKPOINT_ALGORITHM_VERSION,
-        )
-        checkpoint_cache_token = (
-            None
-            if checkpoint_dir is None
-            else os.path.abspath(os.fspath(checkpoint_dir))
-        )
-        result_cache_key = (
-            construction_key,
-            bool(build_metric_cache),
-            checkpoint_cache_token,
-        )
-        checkpoint_path = None
-        if checkpoint_dir is not None:
-            checkpoint_path = coordinate_checkpoint_path(
-                checkpoint_dir,
-                construction_key,
-            )
-        if not hasattr(self, "_coordinate_build_cache"):
-            self._coordinate_build_cache = {}
-        if not reuse_cache:
-            self._coordinate_build_cache.clear()
-        if reuse_cache and result_cache_key in self._coordinate_build_cache:
-            if checkpoint_path is None or checkpoint_path.is_dir():
-                result = self._coordinate_build_cache[result_cache_key]
-                self._activate_coordinate_result(coordinate_system, result)
-                return result
-            # A requested persistent checkpoint was removed externally. Drop
-            # the operational hit and rebuild so the call republishes it.
-            self._coordinate_build_cache.pop(result_cache_key, None)
-        if (
-            checkpoint_path is not None
-            and reuse_checkpoint
-            and checkpoint_path.is_dir()
-        ):
-            loaded = load_coordinate_checkpoint(
-                checkpoint_path,
-                expected_source_arrays=source_arrays,
-                expected_build_config=build_config,
-                expected_algorithm_version=(
-                    _COORDINATE_CHECKPOINT_ALGORITHM_VERSION
-                ),
-            )
-            result = self._coordinate_result_from_checkpoint(
-                loaded.array_group("construction"),
-                loaded.metadata,
-                build_metric_cache=bool(build_metric_cache),
-            )
-            result._coordinate_checkpoint = {
-                "key": construction_key,
-                "path": str(checkpoint_path),
-                "status": "loaded",
-            }
-            self._store_coordinate_build_cache(
-                result_cache_key,
-                result,
-                enabled=bool(reuse_cache),
-            )
-            self._activate_coordinate_result(coordinate_system, result)
-            return result
-        
         # Build fine grid for flux surface contours
         rmin = float(self.Rgrid.values[0])
         rmax = float(self.Rgrid.values[-1])
@@ -3559,66 +3188,9 @@ class equilibrium:
             "support_rhopol_min": float(np.min(final_support_rho)),
             "support_rhopol_max": float(np.max(final_support_rho)),
         }
-        checkpoint_metadata = _coordinate_checkpoint_metadata_value({
-            "coordinate_system": str(coordinate_system).lower(),
-            "ntht_pad": int(ntht_pad),
-            "spectral_max_mode": int(spectral_max_mode),
-            "radial_support_metadata": radial_support_metadata,
-            "symmetry_projection_audit": (
-                coordinate_construction_diagnostics.get("up_down_symmetry")
-            ),
-            "construction_diagnostics": {
-                "surface_construction": coordinate_construction_diagnostics.get(
-                    "surface_construction",
-                    {},
-                ),
-                "toroidal_field_source": coordinate_construction_diagnostics[
-                    "toroidal_field_source"
-                ],
-            },
-            "accuracy": {
-                "bridge_flux_tolerance": accuracy.bridge_flux_tolerance,
-                "surface_flux_tolerance": accuracy.surface_flux_tolerance,
-                "constraint_flux_tolerance": (
-                    accuracy.constraint_flux_tolerance
-                ),
-                "theta_tolerance": accuracy.theta_tolerance,
-            },
-        })
-        checkpoint_state = self._coordinate_checkpoint_state_arrays(
-            psigrid=psigrid,
-            thtable=thtable,
-            nutable=nutable,
-            jacobian=jac,
-            Rtransform=Rtransform,
-            ztransform=ztransform,
-            Rgrid=coordinate_Rgrid,
-            zgrid=coordinate_zgrid,
-            q=qprof,
-            F=Fprof,
-            I=Iprof,
-            core_indices=core_indices,
-            coordinate_psi_field=coordinate_psi_field,
-        )
-        checkpoint_status = None
-        if checkpoint_path is not None:
-            existed = checkpoint_path.is_dir()
-            checkpoint_path = write_coordinate_checkpoint(
-                checkpoint_dir,
-                source_arrays=source_arrays,
-                build_config=build_config,
-                state_arrays=namespace_array_group(
-                    "construction",
-                    checkpoint_state,
-                ),
-                algorithm_version=_COORDINATE_CHECKPOINT_ALGORITHM_VERSION,
-                metadata=checkpoint_metadata,
-                reuse_existing=True,
-            )
-            checkpoint_status = "verified_existing" if existed else "written"
 
         # Continue with the full R-z post-processing.
-        result = self._build_magnetic_coordinates_dataset(
+        return self._build_magnetic_coordinates_dataset(
             psigrid, thtable, nutable, jac, Rtransform, ztransform,
             coordinate_Rgrid,
             coordinate_zgrid,
@@ -3631,25 +3203,18 @@ class equilibrium:
             ),
             coordinate_psi_field=coordinate_psi_field,
             coordinate_accuracy=accuracy,
-            construction_diagnostics=dict(
-                checkpoint_metadata["construction_diagnostics"]
-            ),
+            construction_diagnostics={
+                "surface_construction": coordinate_construction_diagnostics.get(
+                    "surface_construction",
+                    {},
+                ),
+                "toroidal_field_source": coordinate_construction_diagnostics[
+                    "toroidal_field_source"
+                ],
+            },
             build_metric_cache=bool(build_metric_cache),
         )
-        if checkpoint_path is not None:
-            result._coordinate_checkpoint = {
-                "key": construction_key,
-                "path": str(checkpoint_path),
-                "status": checkpoint_status,
-            }
-        self._store_coordinate_build_cache(
-            result_cache_key,
-            result,
-            enabled=bool(reuse_cache),
-        )
-        self._activate_coordinate_result(coordinate_system, result)
-        return result
-    
+
     def _build_magnetic_coordinates_dataset(
         self,
         psigrid: np.ndarray,

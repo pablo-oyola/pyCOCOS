@@ -49,10 +49,6 @@ Coordinates
 .. automodule:: pycocos.coordinates._coordinate_transformation
    :members:
 
-.. automodule:: pycocos.coordinates.checkpoint
-   :members:
-   :undoc-members:
-
 .. automodule:: pycocos.coordinates.field_lines
    :members:
    :undoc-members:

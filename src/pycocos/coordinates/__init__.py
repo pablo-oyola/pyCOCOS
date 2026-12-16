@@ -28,16 +28,6 @@ from .accuracy import (
     CoordinateAccuracyProfile,
     resolve_coordinate_accuracy,
 )
-from .checkpoint import (
-    CheckpointIntegrityError,
-    CheckpointMismatchError,
-    CoordinateCheckpointError,
-    LoadedCoordinateCheckpoint,
-    coordinate_checkpoint_key,
-    coordinate_checkpoint_path,
-    load_coordinate_checkpoint,
-    write_coordinate_checkpoint,
-)
 from ._coordinate_transformation import (
     harmonic_transformation_matrix,
     transform_harmonics,
@@ -63,12 +53,4 @@ __all__ = [
     "resolve_coordinate_accuracy",
     "harmonic_transformation_matrix",
     "transform_harmonics",
-    "CoordinateCheckpointError",
-    "CheckpointIntegrityError",
-    "CheckpointMismatchError",
-    "LoadedCoordinateCheckpoint",
-    "coordinate_checkpoint_key",
-    "coordinate_checkpoint_path",
-    "load_coordinate_checkpoint",
-    "write_coordinate_checkpoint",
 ]
