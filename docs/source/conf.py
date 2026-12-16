@@ -13,11 +13,12 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+import pycocos # noqa: E402
 
 project = "pyCOCOS"
-author = "superNOVA contributors"
-copyright = "2026, superNOVA contributors"
-release = "0.2.0"
+author = "pyCOCOS contributors"
+copyright = "2026, pyCOCOS contributors"
+release = pycocos.__version__
 
 extensions = [
     "myst_parser",
