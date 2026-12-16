@@ -40,7 +40,6 @@ from ..coordinates.checkpoint import (
     namespace_array_group,
     write_coordinate_checkpoint,
 )
-from ..coordinates.product import MagneticCoordinateMapProduct
 from .magnetic_coordinates import magnetic_coordinates as MagneticCoordinates
 
 
@@ -2817,9 +2816,8 @@ class equilibrium:
         arrays: Mapping[str, np.ndarray],
         metadata: Mapping[str, Any],
         *,
-        materialize_rz: bool,
         build_metric_cache: bool,
-    ) -> Union[MagneticCoordinates, MagneticCoordinateMapProduct]:
+    ) -> MagneticCoordinates:
         """Reconstruct a coordinate result from verified primitive state."""
 
         required = {
@@ -2870,25 +2868,18 @@ class equilibrium:
             construction_diagnostics=dict(
                 metadata.get("construction_diagnostics", {})
             ),
-            materialize_rz=materialize_rz,
             build_metric_cache=build_metric_cache,
         )
 
     def _activate_coordinate_result(
         self,
         coordinate_system: str,
-        result: Union[MagneticCoordinates, MagneticCoordinateMapProduct],
+        result: MagneticCoordinates,
     ) -> None:
         """Expose the most recent result without changing legacy caches."""
 
         coord_sys_lower = str(coordinate_system).lower()
         self.coord_sys = coord_sys_lower
-        if isinstance(result, MagneticCoordinateMapProduct):
-            if not hasattr(self, "_coordinate_map_product_cache"):
-                self._coordinate_map_product_cache = {}
-            self._coordinate_map_product_cache[coord_sys_lower] = result
-            self.coordinate_map_product = result
-            return
         if not hasattr(self, "_magnetic_coordinates_cache"):
             self._magnetic_coordinates_cache = {}
         self._magnetic_coordinates_cache[coord_sys_lower] = result
@@ -2897,7 +2888,7 @@ class equilibrium:
     def _store_coordinate_build_cache(
         self,
         key: tuple[Any, ...],
-        result: Union[MagneticCoordinates, MagneticCoordinateMapProduct],
+        result: MagneticCoordinates,
         *,
         enabled: bool,
     ) -> None:
@@ -2945,7 +2936,6 @@ class equilibrium:
                                "bounded", "allow"
                            ]="bounded",
                            n_theta_geom: Optional[int]=None,
-                           materialize_rz: bool=True,
                            build_metric_cache: bool=False,
                            reuse_cache: bool=True,
                            checkpoint_dir: Optional[
@@ -3021,10 +3011,6 @@ class equilibrium:
             Explicit surface-tracing and quadrature resolution. By default a
             workload-scaled power of two is selected from ``ltheta`` and
             ``spectral_max_mode``.
-        materialize_rz : bool, optional
-            If False, return a lightweight spectral map product and defer the
-            expensive full R-z inverse/derivative construction. Default True
-            preserves the historical return type.
         build_metric_cache : bool, optional
             Construct the full derived Lamé and metric caches eagerly. This is
             independent of the coordinate derivatives themselves. The default
@@ -3043,9 +3029,8 @@ class equilibrium:
 
         Returns
         -------
-        MagneticCoordinates or MagneticCoordinateMapProduct
-            Full magnetic coordinates by default, or a map-only product when
-            ``materialize_rz=False``.
+        MagneticCoordinates
+            Magnetic coordinates object
 
         Notes
         -----
@@ -3062,7 +3047,6 @@ class equilibrium:
         )
 
         for name, value in (
-            ("materialize_rz", materialize_rz),
             ("build_metric_cache", build_metric_cache),
             ("reuse_cache", reuse_cache),
             ("reuse_checkpoint", reuse_checkpoint),
@@ -3147,7 +3131,6 @@ class equilibrium:
         )
         result_cache_key = (
             construction_key,
-            bool(materialize_rz),
             bool(build_metric_cache),
             checkpoint_cache_token,
         )
@@ -3185,7 +3168,6 @@ class equilibrium:
             result = self._coordinate_result_from_checkpoint(
                 loaded.array_group("construction"),
                 loaded.metadata,
-                materialize_rz=bool(materialize_rz),
                 build_metric_cache=bool(build_metric_cache),
             )
             result._coordinate_checkpoint = {
@@ -3635,7 +3617,7 @@ class equilibrium:
             )
             checkpoint_status = "verified_existing" if existed else "written"
 
-        # Continue with optional full R-z post-processing.
+        # Continue with the full R-z post-processing.
         result = self._build_magnetic_coordinates_dataset(
             psigrid, thtable, nutable, jac, Rtransform, ztransform,
             coordinate_Rgrid,
@@ -3652,7 +3634,6 @@ class equilibrium:
             construction_diagnostics=dict(
                 checkpoint_metadata["construction_diagnostics"]
             ),
-            materialize_rz=bool(materialize_rz),
             build_metric_cache=bool(build_metric_cache),
         )
         if checkpoint_path is not None:
@@ -3691,10 +3672,8 @@ class equilibrium:
         coordinate_psi_field: Optional[np.ndarray] = None,
         coordinate_accuracy: Optional[CoordinateAccuracy] = None,
         construction_diagnostics: Optional[Dict[str, Any]] = None,
-        materialize_rz: bool = True,
         build_metric_cache: bool = True,
-        prebuilt_coordinate_map: Optional[SpectralCoordinateMap] = None,
-    ) -> Union[MagneticCoordinates, MagneticCoordinateMapProduct]:
+    ) -> MagneticCoordinates:
         """
         Build the MagneticCoordinates dataset from computed coordinate arrays.
 
@@ -3731,13 +3710,8 @@ class equilibrium:
             Resolved approximation and nonlinear-solver tolerance budget.
         construction_diagnostics : dict, optional
             Surface-resolution and other construction diagnostics.
-        materialize_rz : bool, optional
-            Build full R-z coordinate and derivative arrays. If False, return
-            a lightweight map product. Default True.
         build_metric_cache : bool, optional
-            Build derived Lamé and metric caches eagerly on a full result.
-        prebuilt_coordinate_map : SpectralCoordinateMap, optional
-            Reuse an already fitted map when materializing a map-only product.
+            Build derived Lamé and metric caches eagerly.
 
         Returns
         -------
@@ -3745,12 +3719,8 @@ class equilibrium:
             Magnetic coordinates object
         """
         accuracy = resolve_coordinate_accuracy(coordinate_accuracy)
-        for name, value in (
-            ("materialize_rz", materialize_rz),
-            ("build_metric_cache", build_metric_cache),
-        ):
-            if not isinstance(value, (bool, np.bool_)):
-                raise TypeError(f"{name} must be boolean.")
+        if not isinstance(build_metric_cache, (bool, np.bool_)):
+            raise TypeError("build_metric_cache must be boolean.")
         support_psi = np.asarray(psigrid, dtype=np.float64)
         support_theta_table = np.asarray(thtable, dtype=np.float64)
         support_nu_table = np.asarray(nutable, dtype=np.float64)
@@ -3865,30 +3835,23 @@ class equilibrium:
 
         R_axis_val = float(self.geometry.R_axis.values)
         z_axis_val = float(self.geometry.z_axis.values)
-        if prebuilt_coordinate_map is None:
-            coordinate_map = SpectralCoordinateMap(
-                psi=support_psi,
-                theta=magnetic_theta,
-                R=support_R,
-                z=support_z,
-                nu=support_nu_magnetic,
-                psi_axis=float(
-                    self.geometry.attrs.get('psi_ax', self._psi_ax_init)
-                ),
-                psi_boundary=float(
-                    self.geometry.attrs.get('psi_bdy', self._psi_edge_init)
-                ),
-                R_axis=R_axis_val,
-                z_axis=z_axis_val,
-                max_mode=spectral_max_mode,
-                **flux_constraint_options,
-            )
-        else:
-            coordinate_map = prebuilt_coordinate_map
-            if not np.array_equal(coordinate_map.psi, support_psi):
-                raise ValueError(
-                    "prebuilt_coordinate_map uses a different radial grid."
-                )
+        coordinate_map = SpectralCoordinateMap(
+            psi=support_psi,
+            theta=magnetic_theta,
+            R=support_R,
+            z=support_z,
+            nu=support_nu_magnetic,
+            psi_axis=float(
+                self.geometry.attrs.get('psi_ax', self._psi_ax_init)
+            ),
+            psi_boundary=float(
+                self.geometry.attrs.get('psi_bdy', self._psi_edge_init)
+            ),
+            R_axis=R_axis_val,
+            z_axis=z_axis_val,
+            max_mode=spectral_max_mode,
+            **flux_constraint_options,
+        )
 
         # Everything public remains on the exact requested core grid. The
         # private coordinate map above retains hidden support on both sides.
@@ -3903,87 +3866,6 @@ class equilibrium:
         Iprof = support_I[core_selection]
         nu_magnetic = support_nu_magnetic[core_selection]
         jacobian_magnetic = support_jacobian_magnetic[core_selection]
-
-        if not materialize_rz:
-            product_diagnostics = dict(construction_diagnostics or {})
-            product_diagnostics["radial_support"] = dict(
-                radial_support_metadata or {}
-            )
-            product_diagnostics["up_down_symmetry"] = (
-                dict(symmetry_projection_audit)
-                if isinstance(symmetry_projection_audit, Mapping)
-                else dict(coordinate_map.up_down_symmetry_audit)
-            )
-            product_node_psi, product_node_theta = np.meshgrid(
-                psigrid,
-                magnetic_theta,
-                indexing="ij",
-            )
-            product_node_tangent = coordinate_map.direct_differentials(
-                product_node_psi,
-                product_node_theta,
-            )
-            product_direct = product_node_tangent.direct
-            product_poloidal_determinant = (
-                product_direct[..., 0, 0] * product_direct[..., 2, 1]
-                - product_direct[..., 0, 1] * product_direct[..., 2, 0]
-            )
-            product_jacobian = (
-                -product_direct[..., 1, 2] * product_poloidal_determinant
-            )
-            product_target_scale = np.maximum(
-                np.max(np.abs(jacobian_magnetic), axis=1),
-                np.finfo(np.float64).tiny,
-            )
-            product_diagnostics["jacobian_relative_residual"] = np.max(
-                np.abs(product_jacobian - jacobian_magnetic),
-                axis=1,
-            ) / product_target_scale
-
-            def materializer(eager_metric_cache: bool) -> MagneticCoordinates:
-                return self._build_magnetic_coordinates_dataset(
-                    support_psi,
-                    support_theta_table,
-                    support_nu_table,
-                    support_jacobian_table,
-                    support_R,
-                    support_z,
-                    R_fine,
-                    z_fine,
-                    support_q,
-                    support_F,
-                    support_I,
-                    ntht_pad,
-                    coordinate_system,
-                    spectral_max_mode=spectral_max_mode,
-                    core_indices=core_selection,
-                    radial_support_metadata=radial_support_metadata,
-                    symmetry_projection_audit=symmetry_projection_audit,
-                    coordinate_psi_field=coordinate_psi_field,
-                    coordinate_accuracy=accuracy,
-                    construction_diagnostics=construction_diagnostics,
-                    materialize_rz=True,
-                    build_metric_cache=eager_metric_cache,
-                    prebuilt_coordinate_map=coordinate_map,
-                )
-
-            return MagneticCoordinateMapProduct(
-                coordinate_map=coordinate_map,
-                psi=psigrid,
-                theta=magnetic_theta,
-                R=Rtransform,
-                z=ztransform,
-                nu=nu_magnetic,
-                jacobian=product_jacobian,
-                target_jacobian=jacobian_magnetic,
-                q=qprof,
-                F=Fprof,
-                I=Iprof,
-                coordinate_system=coordinate_system,
-                accuracy=accuracy,
-                diagnostics=product_diagnostics,
-                _materializer=materializer,
-            )
 
         # Build coordinate grids (using geometry for axis)
         grr, gzz = np.meshgrid(R_fine, z_fine, indexing='ij')
@@ -4652,8 +4534,8 @@ class equilibrium:
                                               build_metric_cache=(
                                                   build_metric_cache
                                               ))
-        # Private numerical engine used by the unchanged public transform
-        # methods. It is intentionally not serialized as an xarray object.
+        # Numerical engine of the transform methods, public as
+        # ``coordinate_map``. It is not serialized as an xarray object.
         mag_coords_obj._coordinate_map = coordinate_map
         mag_coords_obj.coordinate_system = coordinate_system.lower()
         mag_coords_obj._theta_tolerance = float(accuracy.theta_tolerance)

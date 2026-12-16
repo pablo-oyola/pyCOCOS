@@ -38,7 +38,6 @@ from .checkpoint import (
     load_coordinate_checkpoint,
     write_coordinate_checkpoint,
 )
-from .product import MagneticCoordinateMapProduct
 from ._coordinate_transformation import (
     harmonic_transformation_matrix,
     transform_harmonics,
@@ -62,7 +61,6 @@ __all__ = [
     "CoordinateAccuracy",
     "CoordinateAccuracyProfile",
     "resolve_coordinate_accuracy",
-    "MagneticCoordinateMapProduct",
     "harmonic_transformation_matrix",
     "transform_harmonics",
     "CoordinateCheckpointError",

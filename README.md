@@ -96,9 +96,8 @@ They differ in the Jacobian J(ψ, θ):
 
 `list_coordinate_systems()` lists them.  `register_coordinate_system(...)`
 adds a new one: a function `jacobian(context) -> J(theta)` on one surface.
-Give it a `cache_version` before enabling persistent checkpoints.  Large
-builds can be staged with `materialize_rz=False` and cached with
-`checkpoint_dir=...`.  The tolerance budget is chosen with
+Give it a `cache_version` before enabling persistent checkpoints, which are
+written to `checkpoint_dir=...`.  The tolerance budget is chosen with
 `coordinate_accuracy="standard"` (the default) or `"strict"`.  The
 [numerics page](https://pablo-oyola.github.io/pyCOCOS/numerics_implementation.html)
 describes all three.

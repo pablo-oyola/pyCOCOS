@@ -18,11 +18,16 @@ angles share their origin, ``theta = 0`` and ``nu = 0`` at the same point.
 
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
 from .jacobian_builders import JACOBIAN_EXPONENTS
+
+if TYPE_CHECKING:
+    from ..core.magnetic_coordinates import (
+        magnetic_coordinates as MagneticCoordinates,
+    )
 
 
 CoordinateSystem = Union[str, Sequence[float]]
@@ -173,33 +178,27 @@ def harmonic_transformation_matrix(
 
 
 def _sample_surfaces(
-    coordinates: Any,
+    coordinates: MagneticCoordinates,
     psi: Optional[np.ndarray],
     ntheta: int,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Sample ``R, |grad(psi)|, |B|, q`` uniformly in the fitted angle."""
-    if hasattr(coordinates, "coordinate_map"):
-        # MagneticCoordinateMapProduct
-        coordinate_map = coordinates.coordinate_map
-        nodes, profiles = coordinates.psi, coordinates
-    else:
-        # MagneticCoordinates
-        coordinate_map = getattr(coordinates, "_coordinate_map", None)
-        if coordinate_map is None:
-            raise ValueError(
-                "The coordinates carry no fitted map. Build them with "
-                "Equilibrium.compute_coordinates."
-            )
-        nodes, profiles = coordinates.coords["psi0"].values, coordinates.deriv
+    coordinate_map = coordinates.coordinate_map
+    if coordinate_map is None:
+        raise ValueError(
+            "The coordinates carry no fitted map. Build them with "
+            "Equilibrium.compute_coordinates."
+        )
+    nodes = coordinates.coords["psi0"].values
+    profiles = coordinates.deriv
 
     surfaces = nodes if psi is None else np.atleast_1d(np.asarray(psi, float))
     if surfaces.ndim != 1:
         raise ValueError("psi must be a vector of flux surfaces.")
     if np.any((surfaces < np.min(nodes)) | (surfaces > np.max(nodes))):
         raise ValueError("psi lies outside of the fitted magnetic coordinates.")
-    order = np.argsort(nodes)
     q, F, I = (
-        np.interp(surfaces, nodes[order], np.asarray(values)[order])
+        np.interp(surfaces, nodes, values.values)
         for values in (profiles.q, profiles.F, profiles.I)
     )
 
@@ -221,7 +220,7 @@ def _sample_surfaces(
 
 
 def transform_harmonics(
-    coordinates: Any,
+    coordinates: MagneticCoordinates,
     f: np.ndarray,
     *,
     m: Sequence[int],
@@ -236,7 +235,7 @@ def transform_harmonics(
 
     Parameters
     ----------
-    coordinates : MagneticCoordinates or MagneticCoordinateMapProduct
+    coordinates : MagneticCoordinates
         Result of ``Equilibrium.compute_coordinates`` for the system in which
         ``f`` is given. The target system does not need to be computed.
     f : np.ndarray

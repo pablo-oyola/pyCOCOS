@@ -126,7 +126,6 @@ def test_transformed_field_matches_independent_coordinate_maps():
             rhopol_min=0.3,
             rhopol_max=0.8,
             spectral_max_mode=24,
-            materialize_rz=False,
         )
         for system in ("boozer", "hamada")
     )
@@ -138,15 +137,15 @@ def test_transformed_field_matches_independent_coordinate_maps():
 
     # Same physical points, located independently by each fitted map.
     psi, theta = np.meshgrid(
-        origin.psi,
+        origin.coords.psi0.values,
         np.linspace(0.0, 2.0 * np.pi, 32, endpoint=False),
         indexing="ij",
     )
-    point = target.values(psi, theta)
-    theta_origin = origin.solve_theta(
+    point = target.coordinate_map.values(psi, theta)
+    theta_origin = origin.coordinate_map.solve_theta(
         psi=psi, R=point["R"], z=point["z"], initial_theta=theta
     )
-    nu_origin = origin.values(psi, theta_origin)["nu"]
+    nu_origin = origin.coordinate_map.values(psi, theta_origin)["nu"]
 
     def field(coefficients, modes, angle, nu):
         phase = np.exp(1j * (modes[:, None] * angle[:, None, :]))

@@ -49,19 +49,15 @@ and reflection residuals meet the selected budget. Oversized sparse repairs
 are diagnosed and rejected before matrix assembly unless the caller explicitly
 selects ``projected_bridge_repair_strategy="allow"``.
 
-Staged Materialization and Checkpoints
---------------------------------------
+Coordinate Map and Checkpoints
+------------------------------
 
-``materialize_rz=False`` returns a ``MagneticCoordinateMapProduct`` after
-surface construction and spectral fitting. It supports map values,
-differentials, and angle inversion immediately; ``materialize_rz()`` builds
-the traditional Cartesian datasets later without retracing. On full results,
+``MagneticCoordinates.coordinate_map`` is the fitted spectral map. It supports
+map values, differentials, and angle inversion at any ``(psi, theta)``, while
+the Cartesian datasets hold the same coordinates on the R-z grid.
 ``build_metric_cache=False`` defers derived Lamé/metric arrays.
-The map-only ``jacobian`` is the determinant of that fitted map;
-``target_jacobian`` retains the independently constructed table used to audit
-spectral-fit residuals.
 
-Full R-z materialization requests only mapped values and direct coordinate
+The R-z grid construction requests only mapped values and direct coordinate
 tangents from each 20,000-point chunk. Reciprocal bases and metric tensors are
 not allocated before the physical-flux correction; the corrected sparse
 axisymmetric basis is then inverted analytically.

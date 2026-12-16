@@ -3,8 +3,7 @@ API Reference
 
 The top-level package re-exports the objects most scripts need:
 ``EQDSK``, ``Equilibrium``, ``MagneticCoordinates``,
-``compute_magnetic_coordinates``, ``CoordinateAccuracy``,
-``MagneticCoordinateMapProduct`` and the registry helpers
+``compute_magnetic_coordinates``, ``CoordinateAccuracy`` and the registry helpers
 ``get_jacobian_function``, ``register_coordinate_system`` and
 ``list_coordinate_systems``.  They are documented below in the modules that
 define them.
@@ -44,10 +43,6 @@ Coordinates
    :undoc-members:
 
 .. automodule:: pycocos.coordinates.accuracy
-   :members:
-   :undoc-members:
-
-.. automodule:: pycocos.coordinates.product
    :members:
    :undoc-members:
 
