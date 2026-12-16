@@ -277,14 +277,6 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     measurement.add_argument(
-        "--map-only",
-        action="store_true",
-        help=(
-            "stop after the fitted spectral map and surface profiles, without "
-            "materializing full R-z coordinate/derivative arrays"
-        ),
-    )
-    measurement.add_argument(
         "--fail-fast",
         action="store_true",
         help="stop launching variants after the first failed variant",
@@ -525,16 +517,6 @@ def _dataset_summary(dataset: Any) -> dict[str, Any]:
 
 
 def _physics_summary(result: Any) -> dict[str, Any]:
-    if not hasattr(result, "coords"):
-        summary = {
-            f"map:{name}": _array_summary(getattr(result, name))
-            for name in (
-                "psi", "theta", "R", "z", "nu", "jacobian",
-                "target_jacobian", "q", "F", "I",
-            )
-        }
-        summary["map:h"] = _array_summary(result.I + result.q * result.F)
-        return summary
     summary: dict[str, Any] = {}
     for name in ("R_inv", "z_inv", "psi", "theta", "nu"):
         if name in result.coords:
@@ -563,11 +545,7 @@ def _physics_summary(result: Any) -> dict[str, Any]:
 
 
 def _diagnostic_summary(result: Any, construction: Mapping[str, Any]) -> dict[str, Any]:
-    coordinate_map = getattr(
-        result,
-        "_coordinate_map",
-        getattr(result, "coordinate_map", None),
-    )
+    coordinate_map = result.coordinate_map
     map_diagnostics: dict[str, Any] = {}
     if coordinate_map is not None:
         for name in (
@@ -583,11 +561,7 @@ def _diagnostic_summary(result: Any, construction: Mapping[str, Any]) -> dict[st
     return {
         "construction": _jsonable(construction),
         "coordinate": _jsonable(
-            getattr(
-                result,
-                "_coordinate_diagnostics",
-                getattr(result, "diagnostics", {}),
-            )
+            getattr(result, "_coordinate_diagnostics", {})
         ),
         "coordinate_map": map_diagnostics,
     }
@@ -598,33 +572,6 @@ def _take_snapshot(
     selected_fields: Sequence[str],
 ) -> dict[str, FieldSnapshot]:
     snapshot: dict[str, FieldSnapshot] = {}
-    if not hasattr(result, "coords"):
-        product_fields = {
-            "coords:R_inv": (("psi", "theta"), result.R),
-            "coords:z_inv": (("psi", "theta"), result.z),
-            "coords:nu": (("psi", "theta"), result.nu),
-            "deriv:jacobian": (("psi", "theta"), result.jacobian),
-            "deriv:q": (("psi",), result.q),
-            "deriv:F": (("psi",), result.F),
-            "deriv:I": (("psi",), result.I),
-            "deriv:h": (("psi",), result.I + result.q * result.F),
-        }
-        for name in selected_fields:
-            if name in product_fields:
-                dims, values = product_fields[name]
-                snapshot[name] = FieldSnapshot(
-                    dims=dims,
-                    values=np.array(values, copy=True),
-                )
-        snapshot["coords:@psi0"] = FieldSnapshot(
-            dims=("psi",),
-            values=np.array(result.psi, copy=True),
-        )
-        snapshot["coords:@theta_star"] = FieldSnapshot(
-            dims=("theta",),
-            values=np.array(result.theta, copy=True),
-        )
-        return snapshot
     for qualified_name in selected_fields:
         dataset_name, field_name = qualified_name.split(":", 1)
         dataset = getattr(result, dataset_name)
@@ -933,13 +880,6 @@ def _coordinate_kwargs(
                 "expose build_metric_cache on EQDSK.compute_coordinates"
             )
         kwargs["build_metric_cache"] = False
-    if args.map_only:
-        if "materialize_rz" not in signature.parameters:
-            raise RuntimeError(
-                "--map-only was requested, but this checkout does not expose "
-                "materialize_rz on EQDSK.compute_coordinates"
-            )
-        kwargs["materialize_rz"] = False
     return kwargs
 
 
@@ -1060,20 +1000,11 @@ def _run_variant(
                 "native NumPy/SciPy allocations may be incomplete"
             ),
         }
-        if hasattr(retained_result, "coords"):
-            variant_report["outputs"] = {
-                "coords": _dataset_summary(retained_result.coords),
-                "deriv": _dataset_summary(retained_result.deriv),
-                "physics": _physics_summary(retained_result),
-            }
-        else:
-            variant_report["outputs"] = {
-                "map_product": {
-                    "coordinate_system": retained_result.coordinate_system,
-                    "rz_materialized": retained_result.rz_materialized,
-                },
-                "physics": _physics_summary(retained_result),
-            }
+        variant_report["outputs"] = {
+            "coords": _dataset_summary(retained_result.coords),
+            "deriv": _dataset_summary(retained_result.deriv),
+            "physics": _physics_summary(retained_result),
+        }
         variant_report["diagnostics"] = _diagnostic_summary(
             retained_result, retained_construction
         )
@@ -1135,7 +1066,6 @@ def _configuration(args: argparse.Namespace) -> dict[str, Any]:
         "legacy_n_theta_geom": args.legacy_n_theta_geom,
         "repeat": args.repeat,
         "defer_metrics": args.defer_metrics,
-        "map_only": args.map_only,
         "eqdsk_loader": _loader_kwargs(args),
         "coordinate_grid": {
             "lpsi": args.lpsi,

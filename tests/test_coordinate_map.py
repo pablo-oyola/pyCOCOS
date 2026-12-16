@@ -790,21 +790,18 @@ def test_direct_differentials_match_full_coordinate_tangents(constrained):
     radial = np.linspace(0.07, 0.76, 47)
     angle = np.linspace(0.13, 6.03, 47)
 
-    tangents = coordinate_map.direct_differentials(radial, angle)
+    values, direct = coordinate_map.direct_differentials(radial, angle)
     full = coordinate_map.differentials(radial, angle)
 
-    assert not hasattr(tangents, "inverse")
-    assert not hasattr(tangents, "metric_covariant")
-    assert not hasattr(tangents, "jacobian")
     for field in coordinate_map.field_names:
         np.testing.assert_allclose(
-            tangents.values[field],
+            values[field],
             full.values[field],
             rtol=2.0e-14,
             atol=2.0e-14,
         )
     np.testing.assert_allclose(
-        tangents.direct,
+        direct,
         full.direct,
         rtol=2.0e-14,
         atol=2.0e-14,
@@ -903,43 +900,3 @@ def test_theta_newton_stops_evaluating_converged_points(monkeypatch):
         < audit["newton_full_batch_equivalent_evaluations"]
     )
     assert audit["failed_count"] == 0
-
-
-def test_coordinate_map_state_round_trip_uses_only_non_object_arrays(tmp_path):
-    coordinate_map, *_ = _flux_constrained_elliptical_map()
-    state = coordinate_map.to_state()
-    assert all(np.asarray(value).dtype != object for value in state.values())
-
-    checkpoint = tmp_path / "coordinate_map_state.npz"
-    np.savez(checkpoint, **state)
-    with np.load(checkpoint, allow_pickle=False) as loaded:
-        restored = SpectralCoordinateMap.from_state(loaded)
-
-    radial = np.linspace(0.07, 0.76, 23)
-    angle = np.linspace(0.13, 6.03, 23)
-    original = coordinate_map.differentials(radial, angle)
-    rebuilt = restored.differentials(radial, angle)
-    for field in coordinate_map.field_names:
-        np.testing.assert_allclose(
-            rebuilt.values[field],
-            original.values[field],
-            rtol=2.0e-14,
-            atol=2.0e-14,
-        )
-    np.testing.assert_allclose(
-        rebuilt.direct,
-        original.direct,
-        rtol=2.0e-14,
-        atol=2.0e-14,
-    )
-    np.testing.assert_allclose(
-        rebuilt.inverse,
-        original.inverse,
-        rtol=2.0e-14,
-        atol=2.0e-14,
-    )
-    assert restored.max_mode == coordinate_map.max_mode
-    assert (
-        restored.flux_constraint_tolerance
-        == coordinate_map.flux_constraint_tolerance
-    )

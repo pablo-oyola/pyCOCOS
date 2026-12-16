@@ -41,36 +41,26 @@ geometric and algebraic contracts. The standard profile uses normalized flux
 tolerances ``1e-5`` (projected public-grid bridge), ``1e-7`` (surface
 projection), and ``1e-7`` (constrained spectral map), with an angular update
 tolerance of ``1e-8`` radians. The strict profile retains the former
-``1e-8``, ``1e-10``, ``1e-10``, and ``5e-11`` values. Explicit per-field
-overrides remain available.
+``1e-8``, ``1e-10``, ``1e-10``, and ``5e-11`` values. Pass a
+``CoordinateAccuracy`` instance to set the tolerances individually.
 
 The projected-grid bridge takes a no-solve fast path when its measured label
 and reflection residuals meet the selected budget. Oversized sparse repairs
 are diagnosed and rejected before matrix assembly unless the caller explicitly
 selects ``projected_bridge_repair_strategy="allow"``.
 
-Staged Materialization and Checkpoints
---------------------------------------
+Coordinate Map
+--------------
 
-``materialize_rz=False`` returns a ``MagneticCoordinateMapProduct`` after
-surface construction and spectral fitting. It supports map values,
-differentials, and angle inversion immediately; ``materialize_rz()`` builds
-the traditional Cartesian datasets later without retracing. On full results,
+``MagneticCoordinates.coordinate_map`` is the fitted spectral map. It supports
+map values, differentials, and angle inversion at any ``(psi, theta)``, while
+the Cartesian datasets hold the same coordinates on the R-z grid.
 ``build_metric_cache=False`` defers derived Lamé/metric arrays.
-The map-only ``jacobian`` is the determinant of that fitted map;
-``target_jacobian`` retains the independently constructed table used to audit
-spectral-fit residuals.
 
-Full R-z materialization requests only mapped values and direct coordinate
+The R-z grid construction requests only mapped values and direct coordinate
 tangents from each 20,000-point chunk. Reciprocal bases and metric tensors are
 not allocated before the physical-flux correction; the corrected sparse
 axisymmetric basis is then inverted analytically.
-
-Supplying ``checkpoint_dir`` persists the traced/fitted construction state in
-a content-addressed directory. Keys include canonical source-array hashes,
-the normalized build configuration, and an algorithm version. JSON manifests,
-the primitive-only NPZ payload, and per-array hashes are verified on load;
-pickle is never enabled.
 
 Numba Hot Paths
 ---------------

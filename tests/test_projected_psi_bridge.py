@@ -186,14 +186,10 @@ def test_bridge_rejects_large_repair_before_sparse_assembly():
     assert allowed_audit["repair_strategy"] == "allow"
 
 
-def test_coordinate_accuracy_profiles_and_explicit_overrides():
+def test_coordinate_accuracy_profiles_and_explicit_instance():
     standard = resolve_coordinate_accuracy()
     strict = resolve_coordinate_accuracy("strict")
-    overridden = resolve_coordinate_accuracy(
-        strict,
-        bridge_flux_tolerance=3.0e-7,
-        theta_tolerance=2.0e-9,
-    )
+    custom = CoordinateAccuracy(bridge_flux_tolerance=3.0e-7)
 
     assert standard == CoordinateAccuracy.standard()
     assert standard.bridge_flux_tolerance == 1.0e-5
@@ -201,9 +197,7 @@ def test_coordinate_accuracy_profiles_and_explicit_overrides():
     assert standard.constraint_flux_tolerance == 1.0e-7
     assert standard.theta_tolerance == 1.0e-8
     assert strict == CoordinateAccuracy.strict()
-    assert overridden.bridge_flux_tolerance == 3.0e-7
-    assert overridden.surface_flux_tolerance == strict.surface_flux_tolerance
-    assert overridden.theta_tolerance == 2.0e-9
+    assert resolve_coordinate_accuracy(custom) is custom
 
     with pytest.raises(ValueError, match="finite and positive"):
         CoordinateAccuracy(theta_tolerance=0.0)

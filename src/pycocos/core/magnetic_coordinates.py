@@ -12,6 +12,8 @@ from scipy.interpolate import RectBivariateSpline
 from scipy.interpolate import RegularGridInterpolator
 from copy import copy
 
+from ..coordinates.coordinate_map import SpectralCoordinateMap
+
 import logging
 logger = logging.getLogger('magneticcoords')
 
@@ -201,10 +203,14 @@ class magnetic_coordinates:
         )
 
     @property
-    def rz_materialized(self) -> bool:
-        """Whether this object contains the traditional full R-z fields."""
+    def coordinate_map(self) -> Optional[SpectralCoordinateMap]:
+        """Fitted map behind these coordinates.
 
-        return "psi" in self.coords and "jacobian" in self.deriv
+        It evaluates ``R``, ``z``, ``nu`` and the coordinate basis at any
+        ``(psi, theta)``. It is None for objects that were not built by
+        ``Equilibrium.compute_coordinates``, such as the ``rescale`` output.
+        """
+        return getattr(self, "_coordinate_map", None)
 
     @staticmethod
     def _sampling_array_signature(values: np.ndarray) -> Tuple[Any, ...]:

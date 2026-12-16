@@ -5,7 +5,7 @@ stopping criteria.  They do not relax topological checks, coordinate
 orientation, or algebraic differential identities.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Literal, Optional, Union
 
 import numpy as np
@@ -59,53 +59,20 @@ class CoordinateAccuracy:
             theta_tolerance=5.0e-11,
         )
 
-    def with_overrides(
-        self,
-        *,
-        bridge_flux_tolerance: Optional[float] = None,
-        surface_flux_tolerance: Optional[float] = None,
-        constraint_flux_tolerance: Optional[float] = None,
-        theta_tolerance: Optional[float] = None,
-    ) -> "CoordinateAccuracy":
-        """Return a copy with explicitly supplied tolerances replaced."""
-        overrides = {
-            name: value
-            for name, value in (
-                ("bridge_flux_tolerance", bridge_flux_tolerance),
-                ("surface_flux_tolerance", surface_flux_tolerance),
-                ("constraint_flux_tolerance", constraint_flux_tolerance),
-                ("theta_tolerance", theta_tolerance),
-            )
-            if value is not None
-        }
-        return replace(self, **overrides)
-
 
 def resolve_coordinate_accuracy(
     profile: Optional[
         Union[CoordinateAccuracy, CoordinateAccuracyProfile]
     ] = None,
-    *,
-    bridge_flux_tolerance: Optional[float] = None,
-    surface_flux_tolerance: Optional[float] = None,
-    constraint_flux_tolerance: Optional[float] = None,
-    theta_tolerance: Optional[float] = None,
 ) -> CoordinateAccuracy:
-    """Resolve a named/object profile and apply explicit field overrides."""
+    """Return the accuracy budget of a named profile or explicit instance."""
     if profile is None or profile == "standard":
-        resolved = CoordinateAccuracy.standard()
-    elif profile == "strict":
-        resolved = CoordinateAccuracy.strict()
-    elif isinstance(profile, CoordinateAccuracy):
-        resolved = profile
-    else:
-        raise ValueError(
-            "coordinate_accuracy must be None, 'standard', 'strict', or a "
-            "CoordinateAccuracy instance."
-        )
-    return resolved.with_overrides(
-        bridge_flux_tolerance=bridge_flux_tolerance,
-        surface_flux_tolerance=surface_flux_tolerance,
-        constraint_flux_tolerance=constraint_flux_tolerance,
-        theta_tolerance=theta_tolerance,
+        return CoordinateAccuracy.standard()
+    if profile == "strict":
+        return CoordinateAccuracy.strict()
+    if isinstance(profile, CoordinateAccuracy):
+        return profile
+    raise ValueError(
+        "coordinate_accuracy must be None, 'standard', 'strict', or a "
+        "CoordinateAccuracy instance."
     )

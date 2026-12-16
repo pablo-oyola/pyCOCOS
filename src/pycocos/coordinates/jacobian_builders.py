@@ -30,6 +30,7 @@ JACOBIAN_EXPONENTS = {
     "pest": (2, 0, 0),
     "equal_arc": (1, 1, 0),
     "hamada": (0, 0, 0),
+    "boozer": (0, 0, 2),
 }
 
 
@@ -249,7 +250,7 @@ def build_coordinate_jacobian(context: Mapping[str, Any]) -> np.ndarray:
         return build_boozer_jacobian_from_context(context)
 
     if coord not in JACOBIAN_EXPONENTS:
-        available = ", ".join(["boozer", *sorted(JACOBIAN_EXPONENTS.keys())])
+        available = ", ".join(sorted(JACOBIAN_EXPONENTS))
         raise ValueError(
             f"Unknown coordinate system '{coord}' for Jacobian builder. "
             f"Available systems: {available}"

@@ -41,11 +41,6 @@ matrix. The default `lpsi=33` and `ltheta=65` are deliberately modest so a
 first run is not accidentally a production-sized job. Pass production sizes
 explicitly when collecting final evidence.
 
-Use ``--map-only`` to measure the surface/bridge/spectral-map stage without
-allocating the full Cartesian derivative datasets. This is the relevant mode
-for workflows that consume ``MagneticCoordinateMapProduct`` directly or defer
-R-z materialization until a later phase.
-
 The strict projected-flux bridge can intentionally reject an oversized sparse
 repair when `--projected-bridge-repair-strategy bounded` is active. Such a run
 is preserved as structured failure data in the JSON. Use the `allow` strategy

@@ -96,12 +96,9 @@ They differ in the Jacobian J(ψ, θ):
 
 `list_coordinate_systems()` lists them.  `register_coordinate_system(...)`
 adds a new one: a function `jacobian(context) -> J(theta)` on one surface.
-Give it a `cache_version` before enabling persistent checkpoints.  Large
-builds can be staged with `materialize_rz=False` and cached with
-`checkpoint_dir=...`.  The tolerance budget is chosen with
-`coordinate_accuracy="standard"` (the default) or `"strict"`.  The
-[numerics page](https://pablo-oyola.github.io/pyCOCOS/numerics_implementation.html)
-describes all three.
+The tolerance budget is chosen with `coordinate_accuracy="standard"` (the
+default) or `"strict"`; see the
+[numerics page](https://pablo-oyola.github.io/pyCOCOS/numerics_implementation.html).
 
 ## Converting COCOS
 
@@ -128,7 +125,7 @@ python3-tk`.
 |---|---|
 | `pycocos.io` | `EQDSK` reader/writer, COCOS tables, detection and transforms |
 | `pycocos.core` | `Equilibrium` (field, flux, profiles on the grid) and `MagneticCoordinates` |
-| `pycocos.coordinates` | surface tracing, the coordinate map, Jacobian registry and kernels, accuracy budgets, checkpoints |
+| `pycocos.coordinates` | surface tracing, the coordinate map, Jacobian registry and kernels, accuracy budgets |
 | `pycocos.utils` | Numba interpolation helpers |
 | `pycocos.gui` | the Tk viewer behind `pycocos-gui` |
 
