@@ -2704,10 +2704,6 @@ class equilibrium:
                                    CoordinateAccuracyProfile,
                                ]
                            ]=None,
-                           bridge_flux_tolerance: Optional[float]=None,
-                           surface_flux_tolerance: Optional[float]=None,
-                           constraint_flux_tolerance: Optional[float]=None,
-                           theta_tolerance: Optional[float]=None,
                            projected_bridge_repair_strategy: Literal[
                                "bounded", "allow"
                            ]="bounded",
@@ -2768,12 +2764,8 @@ class equilibrium:
             criteria. The default ``"standard"`` profile uses normalized
             bridge, surface, and constraint flux tolerances of ``1e-5``,
             ``1e-7``, and ``1e-7``, plus a ``1e-8`` radian angular tolerance.
-            ``"strict"`` retains the previous pyCOCOS thresholds.
-        bridge_flux_tolerance, surface_flux_tolerance, constraint_flux_tolerance : float, optional
-            Explicit normalized-flux overrides applied after the selected
-            accuracy profile.
-        theta_tolerance : float, optional
-            Explicit angular Newton-update tolerance in radians.
+            ``"strict"`` retains the previous pyCOCOS thresholds. Pass a
+            ``CoordinateAccuracy`` to choose the tolerances one by one.
         projected_bridge_repair_strategy : {"bounded", "allow"}, optional
             ``"bounded"`` rejects pathological sparse bridge repairs before
             their design matrices are assembled. ``"allow"`` explicitly
@@ -2798,13 +2790,7 @@ class equilibrium:
         (e.g. ``boozer``, ``pest``, ``equal_arc``, ``hamada``). Any registered
         system can be computed by passing its name.
         """
-        accuracy = resolve_coordinate_accuracy(
-            coordinate_accuracy,
-            bridge_flux_tolerance=bridge_flux_tolerance,
-            surface_flux_tolerance=surface_flux_tolerance,
-            constraint_flux_tolerance=constraint_flux_tolerance,
-            theta_tolerance=theta_tolerance,
-        )
+        accuracy = resolve_coordinate_accuracy(coordinate_accuracy)
 
         if not isinstance(build_metric_cache, (bool, np.bool_)):
             raise TypeError("build_metric_cache must be boolean.")
@@ -3429,7 +3415,6 @@ class equilibrium:
         qprof = support_q[core_selection]
         Fprof = support_F[core_selection]
         Iprof = support_I[core_selection]
-        nu_magnetic = support_nu_magnetic[core_selection]
         jacobian_magnetic = support_jacobian_magnetic[core_selection]
 
         # Build coordinate grids (using geometry for axis)
@@ -3587,17 +3572,16 @@ class equilibrium:
                 tolerance=accuracy.theta_tolerance,
                 max_iterations=30,
             )
-            tangent = coordinate_map.direct_differentials(
-                psi_chunk,
-                theta_chunk,
-            )
-            # This direct-only product is newly allocated and intentionally
+            # This direct basis is newly allocated and intentionally
             # mutable.  The physical-flux correction below does not need the
             # inverse basis or either metric tensor, avoiding those temporary
             # arrays for every materialization chunk.
-            direct = tangent.direct
+            mapped_values, direct = coordinate_map.direct_differentials(
+                psi_chunk,
+                theta_chunk,
+            )
             map_radius = np.asarray(
-                tangent.values['R'],
+                mapped_values['R'],
                 dtype=np.float64,
             )
             # ``solve_theta`` locates the closest point on the fitted surface;
@@ -3660,7 +3644,7 @@ class equilibrium:
             )
 
             theta_Rz.ravel()[chunk_indices] = theta_chunk
-            nu_Rz.ravel()[chunk_indices] = tangent.values['nu']
+            nu_Rz.ravel()[chunk_indices] = mapped_values['nu']
             jac_Rz.ravel()[chunk_indices] = jacobian_chunk
 
             map_derivatives['dR_dpsi'].ravel()[chunk_indices] = direct[:, 0, 0]

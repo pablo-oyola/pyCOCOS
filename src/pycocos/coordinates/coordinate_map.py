@@ -87,20 +87,6 @@ def _endpoint_exclusive_periodic_data(
 
 
 @dataclass(frozen=True)
-class CoordinateTangents:
-    """Mapped values and the direct cylindrical coordinate basis only.
-
-    ``direct[..., component, coordinate]`` uses orthonormal cylindrical
-    components ``(e_R, e_phi, e_z)`` and coordinate columns
-    ``(psi, theta, zeta)``.  No inverse, metric tensor, or determinant is
-    constructed.
-    """
-
-    values: Mapping[str, np.ndarray]
-    direct: np.ndarray
-
-
-@dataclass(frozen=True)
 class CoordinateDifferentials:
     """Coordinate values, basis matrices, metrics, and Jacobian."""
 
@@ -123,7 +109,6 @@ class SpectralCoordinateMap:
     """
 
     field_names = ("R", "z", "nu")
-    state_format_version = 1
 
     def __init__(
         self,
@@ -168,15 +153,6 @@ class SpectralCoordinateMap:
             if not np.all(np.isfinite(array)):
                 raise ValueError(f"{name} contains non-finite values.")
 
-        # Keep the normalized constructor inputs, rather than SciPy spline
-        # objects, as the durable representation used by ``to_state``.  This
-        # is intentionally captured before an optional symmetry projection so
-        # restoring the map also restores the same projection audit.
-        self._state_input_fields = {
-            name: np.array(array, dtype=np.float64, copy=True)
-            for name, array in arrays.items()
-        }
-
         if not isinstance(enforce_up_down_symmetry, (bool, np.bool_)):
             raise TypeError("enforce_up_down_symmetry must be boolean.")
         if symmetry_tolerance is not None:
@@ -191,10 +167,6 @@ class SpectralCoordinateMap:
             raise ValueError(
                 "R_axis and z_axis must either both be supplied or both be omitted."
             )
-        self._state_R_axis = None if R_axis is None else float(R_axis)
-        self._state_z_axis = None if z_axis is None else float(z_axis)
-        self._state_enforce_up_down_symmetry = bool(enforce_up_down_symmetry)
-        self._state_symmetry_tolerance = symmetry_tolerance
         if R_axis is None:
             center_R = np.mean(arrays["R"], axis=1)
             center_z = np.mean(arrays["z"], axis=1)
@@ -494,188 +466,6 @@ class SpectralCoordinateMap:
                 "radial_grid_size": int(self.flux_constraint_R.size),
                 "vertical_grid_size": int(self.flux_constraint_z.size),
             }
-
-    def to_state(self) -> Dict[str, np.ndarray | np.generic]:
-        """Return a deterministic, non-pickle serialization state.
-
-        Every value is a NumPy scalar or numeric array, so the returned
-        mapping can be passed directly to ``numpy.savez`` and restored with
-        ``allow_pickle=False``.  SciPy spline objects and transient Newton
-        caches are deliberately excluded; ``from_state`` rebuilds them from
-        the normalized constructor data.
-        """
-        has_flux_normalization = self.psi_axis is not None
-        has_fixed_axis = self._state_R_axis is not None
-        has_symmetry_tolerance = self._state_symmetry_tolerance is not None
-        has_flux_constraint = self._flux_constraint_spline is not None
-        return {
-            "state_format_version": np.int64(self.state_format_version),
-            "psi": np.array(self.psi, dtype=np.float64, copy=True),
-            "theta": np.array(self.theta, dtype=np.float64, copy=True),
-            "R": self._state_input_fields["R"].copy(),
-            "z": self._state_input_fields["z"].copy(),
-            "nu": self._state_input_fields["nu"].copy(),
-            "max_mode": np.int64(self.max_mode),
-            "has_flux_normalization": np.bool_(has_flux_normalization),
-            "psi_axis": np.float64(
-                self.psi_axis if has_flux_normalization else np.nan
-            ),
-            "psi_boundary": np.float64(
-                self.psi_boundary if has_flux_normalization else np.nan
-            ),
-            "has_fixed_axis": np.bool_(has_fixed_axis),
-            "R_axis": np.float64(
-                self._state_R_axis if has_fixed_axis else np.nan
-            ),
-            "z_axis": np.float64(
-                self._state_z_axis if has_fixed_axis else np.nan
-            ),
-            "enforce_up_down_symmetry": np.bool_(
-                self._state_enforce_up_down_symmetry
-            ),
-            "has_symmetry_tolerance": np.bool_(has_symmetry_tolerance),
-            "symmetry_tolerance": np.float64(
-                self._state_symmetry_tolerance
-                if has_symmetry_tolerance
-                else np.nan
-            ),
-            "has_flux_constraint": np.bool_(has_flux_constraint),
-            "flux_constraint_R": (
-                self.flux_constraint_R.copy()
-                if has_flux_constraint
-                else np.empty(0, dtype=np.float64)
-            ),
-            "flux_constraint_z": (
-                self.flux_constraint_z.copy()
-                if has_flux_constraint
-                else np.empty(0, dtype=np.float64)
-            ),
-            "flux_constraint_psi": (
-                self.flux_constraint_psi.copy()
-                if has_flux_constraint
-                else np.empty((0, 0), dtype=np.float64)
-            ),
-            "flux_constraint_tolerance": np.float64(
-                self.flux_constraint_tolerance
-            ),
-            "flux_constraint_max_iterations": np.int64(
-                self.flux_constraint_max_iterations
-            ),
-            "flux_constraint_minimum_radial_derivative": np.float64(
-                self.flux_constraint_minimum_radial_derivative
-            ),
-        }
-
-    @classmethod
-    def from_state(
-        cls,
-        state: Mapping[str, object],
-    ) -> "SpectralCoordinateMap":
-        """Rebuild a coordinate map from :meth:`to_state` output."""
-        required = {
-            "state_format_version",
-            "psi",
-            "theta",
-            "R",
-            "z",
-            "nu",
-            "max_mode",
-            "has_flux_normalization",
-            "psi_axis",
-            "psi_boundary",
-            "has_fixed_axis",
-            "R_axis",
-            "z_axis",
-            "enforce_up_down_symmetry",
-            "has_symmetry_tolerance",
-            "symmetry_tolerance",
-            "has_flux_constraint",
-            "flux_constraint_R",
-            "flux_constraint_z",
-            "flux_constraint_psi",
-            "flux_constraint_tolerance",
-            "flux_constraint_max_iterations",
-            "flux_constraint_minimum_radial_derivative",
-        }
-        missing = sorted(required.difference(state.keys()))
-        if missing:
-            raise ValueError(
-                "Coordinate-map state is missing required entries: "
-                + ", ".join(missing)
-            )
-
-        def scalar(name: str):
-            value = np.asarray(state[name])
-            if value.ndim != 0:
-                raise ValueError(
-                    f"Coordinate-map state entry '{name}' must be scalar."
-                )
-            return value.item()
-
-        version = int(scalar("state_format_version"))
-        if version != cls.state_format_version:
-            raise ValueError(
-                "Unsupported coordinate-map state format version "
-                f"{version}; expected {cls.state_format_version}."
-            )
-        has_flux_normalization = bool(scalar("has_flux_normalization"))
-        has_fixed_axis = bool(scalar("has_fixed_axis"))
-        has_symmetry_tolerance = bool(scalar("has_symmetry_tolerance"))
-        has_flux_constraint = bool(scalar("has_flux_constraint"))
-
-        constraint_R = (
-            np.asarray(state["flux_constraint_R"], dtype=np.float64).copy()
-            if has_flux_constraint
-            else None
-        )
-        constraint_z = (
-            np.asarray(state["flux_constraint_z"], dtype=np.float64).copy()
-            if has_flux_constraint
-            else None
-        )
-        constraint_psi = (
-            np.asarray(state["flux_constraint_psi"], dtype=np.float64).copy()
-            if has_flux_constraint
-            else None
-        )
-        return cls(
-            psi=np.asarray(state["psi"], dtype=np.float64).copy(),
-            theta=np.asarray(state["theta"], dtype=np.float64).copy(),
-            R=np.asarray(state["R"], dtype=np.float64).copy(),
-            z=np.asarray(state["z"], dtype=np.float64).copy(),
-            nu=np.asarray(state["nu"], dtype=np.float64).copy(),
-            max_mode=int(scalar("max_mode")),
-            psi_axis=(
-                float(scalar("psi_axis")) if has_flux_normalization else None
-            ),
-            psi_boundary=(
-                float(scalar("psi_boundary"))
-                if has_flux_normalization
-                else None
-            ),
-            R_axis=float(scalar("R_axis")) if has_fixed_axis else None,
-            z_axis=float(scalar("z_axis")) if has_fixed_axis else None,
-            enforce_up_down_symmetry=bool(
-                scalar("enforce_up_down_symmetry")
-            ),
-            symmetry_tolerance=(
-                float(scalar("symmetry_tolerance"))
-                if has_symmetry_tolerance
-                else None
-            ),
-            flux_constraint_R=constraint_R,
-            flux_constraint_z=constraint_z,
-            flux_constraint_psi=constraint_psi,
-            flux_constraint_tolerance=float(
-                scalar("flux_constraint_tolerance")
-            ),
-            flux_constraint_max_iterations=int(
-                scalar("flux_constraint_max_iterations")
-            ),
-            flux_constraint_minimum_radial_derivative=float(
-                scalar("flux_constraint_minimum_radial_derivative")
-            ),
-        )
 
     def _radial_parameter(
         self,
@@ -1338,8 +1128,8 @@ class SpectralCoordinateMap:
         self,
         psi: np.ndarray,
         theta: np.ndarray,
-    ) -> CoordinateTangents:
-        """Evaluate mapped values and coordinate tangents, but no reciprocals.
+    ) -> Tuple[Dict[str, np.ndarray], np.ndarray]:
+        """Return the mapped values and the direct basis, but no reciprocals.
 
         This is the low-allocation path for callers that will modify or invert
         the direct basis themselves.  It is numerically identical to the
@@ -1359,7 +1149,7 @@ class SpectralCoordinateMap:
         direct[..., 1, 2] = R
         direct[..., 2, 0] = psi_derivatives["z"]
         direct[..., 2, 1] = theta_derivatives["z"]
-        return CoordinateTangents(values=values, direct=direct)
+        return values, direct
 
     def differentials(
         self,

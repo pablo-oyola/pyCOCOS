@@ -41,8 +41,8 @@ geometric and algebraic contracts. The standard profile uses normalized flux
 tolerances ``1e-5`` (projected public-grid bridge), ``1e-7`` (surface
 projection), and ``1e-7`` (constrained spectral map), with an angular update
 tolerance of ``1e-8`` radians. The strict profile retains the former
-``1e-8``, ``1e-10``, ``1e-10``, and ``5e-11`` values. Explicit per-field
-overrides remain available.
+``1e-8``, ``1e-10``, ``1e-10``, and ``5e-11`` values. Pass a
+``CoordinateAccuracy`` instance to set the tolerances individually.
 
 The projected-grid bridge takes a no-solve fast path when its measured label
 and reflection residuals meet the selected budget. Oversized sparse repairs
