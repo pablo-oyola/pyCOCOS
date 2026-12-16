@@ -1,6 +1,7 @@
 """Harmonic transformation between magnetic coordinate systems."""
 
 from pathlib import Path
+import runpy
 
 import numpy as np
 import pytest
@@ -13,7 +14,9 @@ from pycocos.coordinates import (
 
 
 EPSILON = 0.3
-SOLOVEV = Path(__file__).parents[1] / "examples" / "solovev.geqdsk"
+SOLOVEV_SCRIPT = (
+    Path(__file__).parents[1] / "examples" / "solovev_equilibrium.py"
+)
 
 
 def _hamada_surface(ntheta=256):
@@ -112,10 +115,13 @@ def test_invalid_input_is_rejected():
         )
 
 
-def test_transformed_field_matches_independent_coordinate_maps():
+def test_transformed_field_matches_independent_coordinate_maps(tmp_path):
     from pycocos import EQDSK
 
-    equilibrium = EQDSK(str(SOLOVEV), cocos_in=1)
+    # The g-EQDSK is a generated, untracked file: write a fresh one.
+    write_solovev = runpy.run_path(str(SOLOVEV_SCRIPT))["write_solovev"]
+    path = write_solovev(tmp_path / "solovev.geqdsk")
+    equilibrium = EQDSK(str(path), cocos_in=1)
     origin, target = (
         equilibrium.compute_coordinates(
             system,
