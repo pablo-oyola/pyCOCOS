@@ -31,6 +31,7 @@ from .accuracy import (
 from ._coordinate_transformation import (
     harmonic_transformation_matrix,
     transform_harmonics,
+    transformation_matrix,
 )
 
 __all__ = [
@@ -53,4 +54,5 @@ __all__ = [
     "resolve_coordinate_accuracy",
     "harmonic_transformation_matrix",
     "transform_harmonics",
+    "transformation_matrix",
 ]
